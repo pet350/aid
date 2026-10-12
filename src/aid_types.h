@@ -1,0 +1,32 @@
+// Part of aid the Artificial intelligence Daemon
+// aid_types.h
+// header file for AI type if glib.h exists
+// By: Peter Talbott
+// Assisted by: OpenAI
+// 10/2026
+
+#ifndef AID_TYPES_H
+#define AID_TYPES_H
+#include <stdint.h>
+
+#if defined(__has_include)
+# if __has_include(<glib.h>)
+#  include <glib.h>
+# else
+   typedef int gboolean;
+   typedef char gchar;
+   typedef int gint;
+   typedef uint64_t guint64;
+#  define TRUE 1
+#  define FALSE 0
+# endif
+#else
+   typedef int gboolean;
+   typedef char gchar;
+   typedef int gint;
+   typedef uint64_t guint64;
+#  define TRUE 1
+#  define FALSE 0
+#endif
+
+#endif

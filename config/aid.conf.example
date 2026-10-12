@@ -1,0 +1,91 @@
+# AID 0.4.4 configuration
+# Precedence: config file < command line < environment (AID_*).
+# Named listeners allow several transports/endpoints in one AID process.
+
+foreground=true
+verbose=false
+debug=false
+max_sessions=32
+max_ai_workers=8
+max_queued_requests=8
+max_listeners=32
+session_history_max=131072
+pid_file=/run/aid/aid.pid
+log_file=/run/aid/aid.log
+
+# ---------------- AI ----------------
+provider=gemini
+model=gemini-2.5-flash
+provider_base_url=https://generativelanguage.googleapis.com/v1beta
+provider_endpoint=chat/completions
+
+# OpenAI-compatible example:
+# provider=groq
+# model=openai/gpt-oss-120b
+# provider_base_url=https://api.groq.com/openai/v1
+# provider_endpoint=chat/completions
+# provider_auth_header=Authorization
+# provider_auth_scheme=Bearer
+
+# ---------------- KEY SECURITY ----------------
+# Used for encrypted API-key storage and encrypted listeners.
+master_key=CHANGE-ME
+# Generate with: ./aid-keygen --enable-password YOUR_PASSWORD
+# enable_password_hash=<PBKDF2 hash>
+enable_password_hash=
+api_key=
+# api_key_encrypted=<hex produced by ./aid-keygen>
+
+# Global default for listeners that do not specify encryption=.
+# Per-listener encryption can be explicitly enabled or disabled below.
+encryption_enabled=false
+
+# ---------------- AUTO CHUNK ----------------
+auto_chunk_enabled=true
+auto_chunk_max=32768
+auto_chunk_overlap=1024
+
+# ---------------- RETRY ----------------
+ai_retry_enabled=true
+ai_retry_max_retries=3
+ai_retry_delay_sec=2
+
+# ---------------- NAMED LISTENERS ----------------
+# UDP endpoint 1. Keep encryption=true if using the encrypted AID text client.
+[listener:udp-clients]
+type=udp
+enabled=true
+bind=0.0.0.0
+port=5555
+encryption=true
+
+# UDP endpoint 2. UDP replies are sent from the same listener port.
+[listener:udp-embedded]
+type=udp
+enabled=true
+bind=0.0.0.0
+port=5556
+encryption=true
+
+# Local UNIX stream socket. The daemon creates it with mode 0660.
+[listener:local-apps]
+type=unix
+enabled=true
+path=/run/aid/aid.sock
+encryption=false
+terminator=\n
+response_terminator=\n
+# Serial example. Disabled by default until the device is configured.
+[listener:serial-controller]
+type=serial
+enabled=false
+device=/dev/ttyUSB0
+baud=115200
+data_bits=8
+stop_bits=1
+parity=none
+encryption=false
+terminator=\n
+response_terminator=\n
+# For one-shot UNIX stream input, set terminator= (empty) and close the
+# client write side / EOF to complete the request.

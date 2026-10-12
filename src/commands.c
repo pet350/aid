@@ -1,0 +1,518 @@
+// Part of aid the Artificial intelligence Daemon
+// commands.c
+// functions handling command line options
+// By: Peter Talbott
+// Assisted by: OpenAI
+// 10/2026
+
+#include "commands.h"
+#include "main.h"
+#include "aid_types.h"
+#include "logging.h"
+#include "crypto.h"
+#include "config.h"
+#include "session_manager.h"
+#include "io.h"
+#include "help.h"
+#include <time.h>
+#include <ctype.h>
+#include <stdarg.h>
+#include <getopt.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+
+static gboolean set_io(DaemonContext *d, const char *v)
+{
+    if (!strcasecmp(v, "unix")) d->io.type = AID_IO_UNIX;
+    else if (!strcasecmp(v, "serial")) d->io.type = AID_IO_SERIAL;
+    else if (!strcasecmp(v, "udp")) d->io.type = AID_IO_UDP;
+    else return FALSE;
+    return TRUE;
+}
+
+void aid_commands_usage(const char *program)
+{
+    printf("AID - AI Daemon\n\n");
+    printf("Usage: %s [options]\n\n", program);
+    printf("Configuration:\n");
+    printf("  -c, --config FILE             Configuration file\n");
+    printf("      --dump-config             Print effective configuration\n");
+    printf("\nRuntime/logging:\n");
+    printf("  -f, --foreground              Run in foreground\n");
+    printf("  -v, --verbose                 Enable verbose logging\n");
+    printf("  -d, --debug                   Enable debug/trace logging\n");
+    printf("      --no-debug                Disable debug logging\n");
+    printf("\nI/O:\n");
+    printf("      --io MODE                 unix, serial, or udp\n");
+    printf("      --max-sessions N          Maximum concurrent client sessions (1-32)\n");
+    printf("      --max-ai-workers N        Maximum simultaneous AI provider calls (1-max-sessions)\n");
+    printf("      --max-queued-requests N   Waiting requests per session (1-1024)\n");
+    printf("      --max-listeners N         Maximum configured listeners (1-32)\n");
+    printf("      --listener-override SPEC  Override a named listener: NAME.FIELD=VALUE\n");
+    printf("      --session-history BYTES   Maximum per-session conversation history\n");
+    printf("      --unix-socket PATH        UNIX socket path\n");
+    printf("      --udp-bind ADDRESS        UDP bind address\n");
+    printf("      --udp-port PORT           UDP port\n");
+    printf("      --serial-device DEVICE    Serial device\n");
+    printf("      --serial-baud BAUD        Serial baud rate\n");
+    printf("      --serial-data-bits N      Serial data bits\n");
+    printf("      --serial-stop-bits N      Serial stop bits\n");
+    printf("      --serial-parity VALUE     none, even, odd\n");
+    printf("      --serial-terminator STR   Request terminator\n");
+    printf("      --response-terminator STR Response terminator\n");
+    printf("\nAI provider:\n");
+    printf("      --provider NAME           Provider name\n");
+    printf("      --model NAME              Model name\n");
+    printf("      --base-url URL            Provider base URL\n");
+    printf("      --endpoint PATH           Provider endpoint\n");
+    printf("\nSecurity:\n");
+    printf("      --encrypt                 Enable encrypted I/O\n");
+    printf("      --no-encrypt              Disable encrypted I/O\n");
+    printf("      --master-key KEY          Transport/credential master key\n");
+    printf("\nChunk/retry:\n");
+    printf("      --max-chunk BYTES         Maximum AI chunk size\n");
+    printf("      --chunk-overlap BYTES     Chunk overlap\n");
+    printf("      --retries N               Maximum AI retries\n");
+    printf("      --retry-delay SEC         Base retry delay\n");
+    printf("\nOther:\n");
+    printf("  -V, --version                 Show version\n");
+    printf("  -h, --help                    Show this help\n");
+    printf("\nEnvironment variables use the AID_ prefix, for example AID_VERBOSE=1.\n");
+    printf("Precedence: config file < command line < environment.\n");
+}
+
+void aid_commands_version(void)
+{
+    printf("AID %s\n", AID_VERSION);
+}
+
+int aid_commands_handle_immediate(int argc, char **argv)
+{
+    gboolean help=FALSE, version=FALSE;
+    for(int i=1;i<argc;i++){
+        if(!strcmp(argv[i],"--help") || !strcmp(argv[i],"-h")) help=TRUE;
+        if(!strcmp(argv[i],"--version") || !strcmp(argv[i],"-V")) version=TRUE;
+    }
+    if(getenv("AID_HELP")) help=TRUE;
+    if(getenv("AID_VERSION")) version=TRUE;
+    if(help){ aid_commands_usage(argv[0]); return 1; }
+    if(version){ aid_commands_version(); return 2; }
+    return 0;
+}
+
+int aid_commands_find_config(int argc, char **argv, gchar **path_out)
+{
+    const char *env = getenv("AID_CONFIG");
+    if (env && *env) {
+        *path_out = strdup(env);
+        return 0;
+    }
+
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--config") || !strcmp(argv[i], "-c")) {
+            if (i + 1 >= argc) return -1;
+            *path_out = strdup(argv[i + 1]);
+            return 0;
+        }
+        if (!strncmp(argv[i], "--config=", 9)) {
+            *path_out = strdup(argv[i] + 9);
+            return 0;
+        }
+    }
+
+    *path_out = strdup("/etc/aid/aid.conf");
+    return 0;
+}
+
+int aid_commands_parse(DaemonContext *d, int argc, char **argv)
+{
+    enum {
+        OPT_NO_DEBUG = 1000, OPT_DUMP_CONFIG, OPT_IO,
+        OPT_UNIX_SOCKET, OPT_UDP_BIND, OPT_UDP_PORT, OPT_SERIAL_DEVICE,
+        OPT_SERIAL_BAUD, OPT_SERIAL_DATA_BITS, OPT_SERIAL_STOP_BITS,
+        OPT_SERIAL_PARITY, OPT_SERIAL_TERM, OPT_RESPONSE_TERM, OPT_PROVIDER,
+        OPT_MODEL, OPT_BASE_URL, OPT_ENDPOINT, OPT_ENCRYPT, OPT_NO_ENCRYPT,
+        OPT_MASTER_KEY, OPT_MAX_CHUNK, OPT_CHUNK_OVERLAP, OPT_RETRIES,
+        OPT_RETRY_DELAY, OPT_MAX_SESSIONS, OPT_SESSION_HISTORY,
+        OPT_MAX_AI_WORKERS, OPT_MAX_QUEUED_REQUESTS, OPT_MAX_LISTENERS, OPT_LISTENER_OVERRIDE
+    };
+
+    static const struct option opts[] = {
+        {"config", required_argument, 0, 'c'},
+        {"foreground", no_argument, 0, 'f'},
+        {"verbose", no_argument, 0, 'v'},
+        {"debug", no_argument, 0, 'd'},
+        {"help", no_argument, 0, 'h'},
+        {"version", no_argument, 0, 'V'},
+        {"no-debug", no_argument, 0, OPT_NO_DEBUG},
+        {"dump-config", no_argument, 0, OPT_DUMP_CONFIG},
+        {"io", required_argument, 0, OPT_IO},
+        {"unix-socket", required_argument, 0, OPT_UNIX_SOCKET},
+        {"udp-bind", required_argument, 0, OPT_UDP_BIND},
+        {"udp-port", required_argument, 0, OPT_UDP_PORT},
+        {"serial-device", required_argument, 0, OPT_SERIAL_DEVICE},
+        {"serial-baud", required_argument, 0, OPT_SERIAL_BAUD},
+        {"serial-data-bits", required_argument, 0, OPT_SERIAL_DATA_BITS},
+        {"serial-stop-bits", required_argument, 0, OPT_SERIAL_STOP_BITS},
+        {"serial-parity", required_argument, 0, OPT_SERIAL_PARITY},
+        {"serial-terminator", required_argument, 0, OPT_SERIAL_TERM},
+        {"response-terminator", required_argument, 0, OPT_RESPONSE_TERM},
+        {"provider", required_argument, 0, OPT_PROVIDER},
+        {"model", required_argument, 0, OPT_MODEL},
+        {"base-url", required_argument, 0, OPT_BASE_URL},
+        {"endpoint", required_argument, 0, OPT_ENDPOINT},
+        {"encrypt", no_argument, 0, OPT_ENCRYPT},
+        {"no-encrypt", no_argument, 0, OPT_NO_ENCRYPT},
+        {"master-key", required_argument, 0, OPT_MASTER_KEY},
+        {"max-chunk", required_argument, 0, OPT_MAX_CHUNK},
+        {"chunk-overlap", required_argument, 0, OPT_CHUNK_OVERLAP},
+        {"retries", required_argument, 0, OPT_RETRIES},
+        {"retry-delay", required_argument, 0, OPT_RETRY_DELAY},
+        {"max-sessions", required_argument, 0, OPT_MAX_SESSIONS},
+        {"session-history", required_argument, 0, OPT_SESSION_HISTORY},
+        {"max-ai-workers", required_argument, 0, OPT_MAX_AI_WORKERS},
+        {"max-queued-requests", required_argument, 0, OPT_MAX_QUEUED_REQUESTS},
+        {"max-listeners", required_argument, 0, OPT_MAX_LISTENERS},
+        {"listener-override", required_argument, 0, OPT_LISTENER_OVERRIDE},
+        {0,0,0,0}
+    };
+
+    optind = 1;
+    int c;
+    while ((c = getopt_long(argc, argv, "c:fvdhV", opts, NULL)) != -1) {
+        switch (c) {
+        case 'c': free(d->files.config_file); d->files.config_file = strdup(optarg); break;
+        case 'f': d->runtime.foreground = TRUE; break;
+        case 'v': d->runtime.verbose = TRUE; break;
+        case 'd': d->runtime.debug = TRUE; break;
+        case 'h': d->runtime.help_requested = TRUE; d->runtime.running = FALSE; break;
+        case 'V': d->runtime.version_requested = TRUE; d->runtime.running = FALSE; break;
+        case OPT_NO_DEBUG: d->runtime.debug = FALSE; break;
+        case OPT_DUMP_CONFIG: d->runtime.dump_config = TRUE; break;
+        case OPT_IO: if (!set_io(d,optarg)) { daemon_context_error(d,"invalid --io value '%s'",optarg); return -1; } break;
+        case OPT_UNIX_SOCKET: free(d->io.unix_path); d->io.unix_path=strdup(optarg); break;
+        case OPT_UDP_BIND: free(d->io.bind_address); d->io.bind_address=strdup(optarg); break;
+        case OPT_UDP_PORT: d->io.udp_port=atoi(optarg); break;
+        case OPT_SERIAL_DEVICE: free(d->io.serial_device); d->io.serial_device=strdup(optarg); break;
+        case OPT_SERIAL_BAUD: d->io.baud=atoi(optarg); break;
+        case OPT_SERIAL_DATA_BITS: d->io.data_bits=atoi(optarg); break;
+        case OPT_SERIAL_STOP_BITS: d->io.stop_bits=atoi(optarg); break;
+        case OPT_SERIAL_PARITY:
+            if (!strcasecmp(optarg,"none")) d->io.parity='N';
+            else if (!strcasecmp(optarg,"even")) d->io.parity='E';
+            else if (!strcasecmp(optarg,"odd")) d->io.parity='O';
+            else { daemon_context_error(d,"invalid parity '%s'",optarg); return -1; }
+            break;
+        case OPT_SERIAL_TERM: free(d->io.terminator); d->io.terminator=strdup(optarg); break;
+        case OPT_RESPONSE_TERM: free(d->io.response_terminator); d->io.response_terminator=strdup(optarg); break;
+        case OPT_PROVIDER: free(d->provider.provider); d->provider.provider=strdup(optarg); break;
+        case OPT_MODEL: free(d->provider.model); d->provider.model=strdup(optarg); break;
+        case OPT_BASE_URL: free(d->provider.base_url); d->provider.base_url=strdup(optarg); break;
+        case OPT_ENDPOINT: free(d->provider.endpoint); d->provider.endpoint=strdup(optarg); break;
+        case OPT_ENCRYPT: d->security.enabled=TRUE; break;
+        case OPT_NO_ENCRYPT: d->security.enabled=FALSE; break;
+        case OPT_MASTER_KEY: free(d->security.master_key); d->security.master_key=strdup(optarg); break;
+        case OPT_MAX_CHUNK: d->chunk.max_chunk=(size_t)strtoull(optarg,NULL,10); break;
+        case OPT_CHUNK_OVERLAP: d->chunk.overlap=(size_t)strtoull(optarg,NULL,10); break;
+        case OPT_RETRIES: d->retry.max_retries=atoi(optarg); break;
+        case OPT_RETRY_DELAY: d->retry.delay_sec=atoi(optarg); break;
+        case OPT_MAX_SESSIONS:
+            d->runtime.max_sessions=atoi(optarg);
+            if (d->runtime.max_sessions < 1 || d->runtime.max_sessions > AID_MAX_SESSIONS) {
+                daemon_context_error(d,"--max-sessions must be between 1 and %d",AID_MAX_SESSIONS);
+                return -1;
+            }
+            break;
+        case OPT_SESSION_HISTORY:
+            d->runtime.session_history_max=(size_t)strtoull(optarg,NULL,10);
+            if (d->runtime.session_history_max < 1024 || d->runtime.session_history_max > AID_SESSION_BUFFER_MAX) {
+                daemon_context_error(d,"--session-history must be between 1024 and %u",AID_SESSION_BUFFER_MAX);
+                return -1;
+            }
+            break;
+        case OPT_MAX_AI_WORKERS:
+            d->runtime.max_ai_workers = atoi(optarg);
+            d->runtime.max_ai_workers_explicit = TRUE;
+            if (d->runtime.max_ai_workers < 1 || d->runtime.max_ai_workers > d->runtime.max_sessions) {
+                daemon_context_error(d, "--max-ai-workers must be between 1 and max-sessions (%d)", d->runtime.max_sessions);
+                return -1;
+            }
+            break;
+        case OPT_MAX_QUEUED_REQUESTS:
+            d->runtime.max_queued_requests = atoi(optarg);
+            if (d->runtime.max_queued_requests < 1 || d->runtime.max_queued_requests > 1024) {
+                daemon_context_error(d, "--max-queued-requests must be between 1 and 1024");
+                return -1;
+            }
+            break;
+        case OPT_MAX_LISTENERS:
+            d->runtime.max_listeners = atoi(optarg);
+            if (d->runtime.max_listeners < 1 || d->runtime.max_listeners > AID_MAX_LISTENERS) {
+                daemon_context_error(d, "--max-listeners must be between 1 and %d", AID_MAX_LISTENERS);
+                return -1;
+            }
+            break;
+        case OPT_LISTENER_OVERRIDE:
+            if (aid_listener_apply_override(d, optarg) != 0) return -1;
+            break;
+        default: aid_commands_usage(argv[0]); return 2;
+        }
+    }
+
+    return 0;
+}
+
+
+static char *command_response(const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    int length = vsnprintf(NULL, 0, format, arguments);
+    va_end(arguments);
+    if (length < 0) return NULL;
+    char *response = malloc((size_t)length + 1);
+    if (!response) return NULL;
+    va_start(arguments, format);
+    vsnprintf(response, (size_t)length + 1, format, arguments);
+    va_end(arguments);
+    return response;
+}
+
+static const char *privilege_prompt(const AidSession *session)
+{
+    return session->privilege_level == AID_PRIVILEGE_ENABLE ? "AID#" : "AID>";
+}
+
+static char *trim_command(char *text)
+{
+    while (*text && isspace((unsigned char)*text)) text++;
+    char *end = text + strlen(text);
+    while (end > text && isspace((unsigned char)end[-1])) *--end = '\0';
+    return text;
+}
+
+static gboolean privileged_command(const char *command)
+{
+    if (!strcmp(command, "/debug on") || !strcmp(command, "/debug off") ||
+        !strcmp(command, "/verbose on") || !strcmp(command, "/verbose off") ||
+        !strcmp(command, "/dump config") || !strcmp(command, "/ai retry on") ||
+        !strcmp(command, "/ai retry off")) return TRUE;
+    if (!strncmp(command, "/ai retry max ", 14) || !strncmp(command, "/ai retry delay ", 16)) return TRUE;
+    if (!strncmp(command, "/listeners add", 14) && (command[14] == '\0' || isspace((unsigned char)command[14]))) return TRUE;
+    if (!strncmp(command, "/listeners stop", 15) && (command[15] == '\0' || isspace((unsigned char)command[15]))) return TRUE;
+    if (!strncmp(command, "/listeners reset", 16) && (command[16] == '\0' || isspace((unsigned char)command[16]))) return TRUE;
+    return FALSE;
+}
+
+char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *session, const char *payload)
+{
+    if (!daemon_context || !session || !payload) return NULL;
+    char *copy = strdup(payload);
+    if (!copy) return NULL;
+    char *command = trim_command(copy);
+    if (*command != '/') { free(copy); return NULL; }
+
+    char *response = NULL;
+
+    if (!strcmp(command, "/help")) {
+        pthread_mutex_lock(&session->mutex);
+        gboolean is_privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
+        pthread_mutex_unlock(&session->mutex);
+        response = aid_help_response(is_privileged);
+    } else if (!strcmp(command, "/version")) {
+        response = command_response("AID %s\n", AID_VERSION);
+    } else if (!strcmp(command, "/enable")) {
+        if (!daemon_context->security.enable_password_hash || !*daemon_context->security.enable_password_hash) {
+            response = strdup("Enable authentication is not configured.\n");
+        } else {
+            response = strdup("Password required. Use /enable <password>.\n");
+        }
+    } else if (!strncmp(command, "/enable ", 8)) {
+        const char *password = command + 8;
+        if (!daemon_context->security.enable_password_hash || !*daemon_context->security.enable_password_hash) {
+            response = strdup("Enable authentication is not configured.\n");
+        } else if (aid_password_verify(password, daemon_context->security.enable_password_hash)) {
+            pthread_mutex_lock(&session->mutex);
+            session->privilege_level = AID_PRIVILEGE_ENABLE;
+            pthread_mutex_unlock(&session->mutex);
+            response = strdup("Privileged mode enabled.\nAID#");
+            AID_INFO(daemon_context, "AUTH", "session=%llu entered privileged mode", (unsigned long long)session->session_id);
+        } else {
+            response = strdup("% Enable authentication failed.\n");
+            AID_ERROR(daemon_context, "AUTH", "session=%llu failed enable authentication", (unsigned long long)session->session_id);
+        }
+    } else if (!strcmp(command, "/disable")) {
+        pthread_mutex_lock(&session->mutex);
+        gboolean was_privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
+        session->privilege_level = AID_PRIVILEGE_USER;
+        pthread_mutex_unlock(&session->mutex);
+        response = strdup(was_privileged ? "User mode.\nAID>" : "Already in user mode.\nAID>");
+    } else if (!strcmp(command, "/debug status")) {
+        response = command_response("Debug: %s\n%s", daemon_context->runtime.debug ? "enabled" : "disabled", privilege_prompt(session));
+    } else if (!strcmp(command, "/verbose status")) {
+        response = command_response("Verbose: %s\n%s", daemon_context->runtime.verbose ? "enabled" : "disabled", privilege_prompt(session));
+    } else if (!strcmp(command, "/ai retry status")) {
+        pthread_mutex_lock(&daemon_context->stats.mutex);
+        gboolean retry_enabled = daemon_context->retry.enabled;
+        gint retry_maximum = daemon_context->retry.max_retries;
+        gint retry_delay = daemon_context->retry.delay_sec;
+        pthread_mutex_unlock(&daemon_context->stats.mutex);
+        response = command_response("AI Retry: %s\nMax retries: %d\nBase delay: %d seconds\n%s",
+                                    retry_enabled ? "enabled" : "disabled",
+                                    retry_maximum, retry_delay, privilege_prompt(session));
+    } else if (!strcmp(command, "/status")) {
+        gboolean any_encrypted_listener = FALSE;
+        gboolean any_plaintext_listener = FALSE;
+        for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
+            AidListener *listener = &daemon_context->listeners[listener_index];
+            if (!listener->enabled) continue;
+            if (listener->encryption_enabled) any_encrypted_listener = TRUE;
+            else any_plaintext_listener = TRUE;
+        }
+        const char *encryption_status = any_encrypted_listener && any_plaintext_listener ? "per-listener" :
+                                        any_encrypted_listener ? "enabled" : "disabled";
+        pthread_mutex_lock(&daemon_context->stats.mutex);
+        guint64 requests_received = daemon_context->stats.requests;
+        guint64 active_sessions = daemon_context->stats.active_sessions;
+        gboolean retry_enabled = daemon_context->retry.enabled;
+        gint retry_maximum = daemon_context->retry.max_retries;
+        gint retry_delay = daemon_context->retry.delay_sec;
+        pthread_mutex_unlock(&daemon_context->stats.mutex);
+        response = command_response("AID %s\nProvider: %s\nModel: %s\nEncryption: %s\nListeners: %d\nSessions: %llu/%d\nRequests: %llu\nActive sessions: %llu\nRetry: %s (%d retries, %d sec)\n%s",
+                                    AID_VERSION, daemon_context->provider.provider, daemon_context->provider.model,
+                                    encryption_status, daemon_context->listener_count,
+                                    (unsigned long long)active_sessions,
+                                    daemon_context->runtime.max_sessions,
+                                    (unsigned long long)requests_received,
+                                    (unsigned long long)active_sessions,
+                                    retry_enabled ? "enabled" : "disabled",
+                                    retry_maximum, retry_delay, privilege_prompt(session));
+    } else if (!strcmp(command, "/stats")) {
+        pthread_mutex_lock(&daemon_context->stats.mutex);
+        guint64 requests_received = daemon_context->stats.requests;
+        guint64 requests_completed = daemon_context->stats.successful_requests;
+        guint64 requests_failed = daemon_context->stats.failed_requests;
+        guint64 total_retries = daemon_context->retry.total_retries;
+        guint64 active_sessions = daemon_context->stats.active_sessions;
+        guint64 bytes_received = daemon_context->stats.bytes_received;
+        guint64 bytes_sent = daemon_context->stats.bytes_sent;
+        pthread_mutex_unlock(&daemon_context->stats.mutex);
+        response = command_response("Requests received: %llu\nRequests completed: %llu\nRequests failed: %llu\nRetries: %llu\nActive sessions: %llu\nBytes received: %llu\nBytes sent: %llu\n%s",
+                                    (unsigned long long)requests_received,
+                                    (unsigned long long)requests_completed,
+                                    (unsigned long long)requests_failed,
+                                    (unsigned long long)total_retries,
+                                    (unsigned long long)active_sessions,
+                                    (unsigned long long)bytes_received,
+                                    (unsigned long long)bytes_sent,
+                                    privilege_prompt(session));
+    } else if (!strcmp(command, "/sessions")) {
+        char buffer[8192]; size_t used = 0;
+        used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "AID Sessions\nID  Transport  State  Privilege\n");
+        for (int index = 0; index < daemon_context->runtime.max_sessions && used + 128 < sizeof(buffer); index++) {
+            AidSession *other = &daemon_context->sessions[index];
+            pthread_mutex_lock(&other->mutex);
+            if (other->active) {
+                used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "%llu  %-9s  %-5s  %s\n",
+                    (unsigned long long)other->session_id, aid_session_transport_name(other->transport_type),
+                    other->queued_requests ? "QUEUE" : "IDLE",
+                    other->privilege_level == AID_PRIVILEGE_ENABLE ? "ENABLE" : "USER");
+            }
+            pthread_mutex_unlock(&other->mutex);
+        }
+        response = strdup(buffer);
+    } else if (!strcmp(command, "/listeners") || !strcmp(command, "/listener status")) {
+        char buffer[8192];
+        size_t used = 0;
+        used += (size_t)snprintf(buffer + used, sizeof(buffer) - used,
+                                "AID listeners\nID/NAME                  TYPE    ENDPOINT                         STATUS  ENCRYPTION\n");
+        for (int listener_index = 0; listener_index < daemon_context->listener_count && used + 256 < sizeof(buffer); listener_index++) {
+            AidListener *listener = &daemon_context->listeners[listener_index];
+            char endpoint[256];
+            const char *type_name = listener->type == AID_IO_UNIX ? "unix" : listener->type == AID_IO_SERIAL ? "serial" : "udp";
+            if (listener->type == AID_IO_UDP)
+                snprintf(endpoint, sizeof(endpoint), "%s:%d", listener->bind_address && *listener->bind_address ? listener->bind_address : "0.0.0.0", listener->udp_port);
+            else if (listener->type == AID_IO_UNIX)
+                snprintf(endpoint, sizeof(endpoint), "%s", listener->unix_path ? listener->unix_path : "");
+            else
+                snprintf(endpoint, sizeof(endpoint), "%s %d baud", listener->serial_device ? listener->serial_device : "", listener->baud);
+            const char *status = !listener->enabled ? "DISABLED" : listener->opened ? "UP" : "DOWN";
+            const char *encryption = listener->encryption_enabled ? "ON" : "OFF";
+            used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "%-24s %-7s %-32s %-7s %s\n",
+                                     listener->name ? listener->name : "(unnamed)", type_name, endpoint, status, encryption);
+        }
+        if (used + 16 < sizeof(buffer)) {
+            used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "%s", privilege_prompt(session));
+        }
+        response = strdup(buffer);
+    } else if (!strcmp(command, "/session")) {
+        pthread_mutex_lock(&session->mutex);
+        response = command_response("Session: %llu\nTransport: %s\nPrivilege: %s\nQueued requests: %zu\nCompleted: %llu\nFailed: %llu\n%s",
+            (unsigned long long)session->session_id, aid_session_transport_name(session->transport_type),
+            session->privilege_level == AID_PRIVILEGE_ENABLE ? "ENABLE" : "USER", session->queued_requests,
+            (unsigned long long)session->requests_completed, (unsigned long long)session->requests_failed,
+            session->privilege_level == AID_PRIVILEGE_ENABLE ? "AID#" : "AID>");
+        pthread_mutex_unlock(&session->mutex);
+    } else if (privileged_command(command)) {
+        pthread_mutex_lock(&session->mutex);
+        gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
+        pthread_mutex_unlock(&session->mutex);
+        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.\n");
+        else if (!strcmp(command, "/debug on")) { daemon_context->runtime.debug = TRUE; response = strdup("Debug enabled.\nAID#"); }
+        else if (!strcmp(command, "/debug off")) { daemon_context->runtime.debug = FALSE; response = strdup("Debug disabled.\nAID#"); }
+        else if (!strcmp(command, "/verbose on")) { daemon_context->runtime.verbose = TRUE; response = strdup("Verbose enabled.\nAID#"); }
+        else if (!strcmp(command, "/verbose off")) { daemon_context->runtime.verbose = FALSE; response = strdup("Verbose disabled.\nAID#"); }
+        else if (!strcmp(command, "/dump config")) {
+            /* aid_config_dump writes to stdout, so capture-free command response is deliberately concise. */
+            response = command_response("Use local --dump-config for the full startup configuration.\nAID#");
+        } else if (!strncmp(command, "/listeners add", 14) && (command[14] == '\0' || isspace((unsigned char)command[14]))) {
+            char *arguments = command + 14;
+            while (*arguments && isspace((unsigned char)*arguments)) arguments++;
+            char *save_pointer = NULL;
+            char *type = strtok_r(arguments, " \t", &save_pointer);
+            char *name = strtok_r(NULL, " \t", &save_pointer);
+            char *endpoint = strtok_r(NULL, " \t", &save_pointer);
+            char *extra = strtok_r(NULL, " \t", &save_pointer);
+            char *unexpected = strtok_r(NULL, " \t", &save_pointer);
+            if (!type || !name || !endpoint || unexpected ||
+                (!strcasecmp(type, "unix") && extra) ||
+                (extra && strcasecmp(type, "udp") && strcasecmp(type, "serial"))) {
+                response = strdup("% Usage: /listeners add udp <name> <port> [bind-address] | unix <name> <path> | serial <name> <device> [baud]\nAID#");
+            } else {
+                int add_result = aid_io_listener_add(daemon_context, type, name, endpoint, extra);
+                if (add_result == 0)
+                    response = command_response("Listener '%s' added and started. Use /listeners to verify status.\nAID#", name);
+                else if (add_result == -2)
+                    response = command_response("%% Listener '%s' could not be opened and was not added. Check the daemon log.\nAID#", name);
+                else
+                    response = strdup("% Invalid listener parameters, duplicate name, or listener capacity reached.\nUsage: /listeners add udp <name> <port> [bind-address] | unix <name> <path> | serial <name> <device> [baud]\nAID#");
+            }
+        } else if (!strncmp(command, "/listeners stop", 15) && (command[15] == '\0' || isspace((unsigned char)command[15]))) {
+            char *name = command + 15;
+            while (*name && isspace((unsigned char)*name)) name++;
+            if (!*name || strpbrk(name, " \t")) response = strdup("% Usage: /listeners stop <name>\nAID#");
+            else if (aid_io_listener_stop(daemon_context, name) == 0)
+                response = command_response("Listener '%s' stopped.\nAID#", name);
+            else response = command_response("%% Unknown listener '%s'. Use /listeners to list names.\nAID#", name);
+        } else if (!strncmp(command, "/listeners reset", 16) && (command[16] == '\0' || isspace((unsigned char)command[16]))) {
+            char *name = command + 16;
+            while (*name && isspace((unsigned char)*name)) name++;
+            if (!*name || strpbrk(name, " \t")) response = strdup("% Usage: /listeners reset <name>\nAID#");
+            else {
+                int reset_result = aid_io_listener_reset(daemon_context, name);
+                if (reset_result == 0) response = command_response("Listener '%s' reset and started.\nAID#", name);
+                else if (reset_result == -2) response = command_response("%% Listener '%s' failed to restart. Check the daemon log.\nAID#", name);
+                else response = command_response("%% Unknown listener '%s'. Use /listeners to list names.\nAID#", name);
+            }
+        } else if (!strncmp(command, "/ai retry on", 12) && (command[12] == '\0' || isspace((unsigned char)command[12]))) { daemon_context->retry.enabled = TRUE; response = strdup("AI retry enabled.\nAID#"); }
+        else if (!strncmp(command, "/ai retry off", 13) && (command[13] == '\0' || isspace((unsigned char)command[13]))) { daemon_context->retry.enabled = FALSE; response = strdup("AI retry disabled.\nAID#"); }
+        else if (!strncmp(command, "/ai retry max ", 14)) { int value=atoi(command+14); if(value<0||value>100) response=strdup("% Invalid retry count. Use 0-100.\n"); else { daemon_context->retry.max_retries=value; response=command_response("AI retry max set to %d.\nAID#",value); } }
+        else if (!strncmp(command, "/ai retry delay ", 16)) { int value=atoi(command+16); if(value<0||value>3600) response=strdup("% Invalid retry delay. Use 0-3600 seconds.\n"); else { daemon_context->retry.delay_sec=value; response=command_response("AI retry delay set to %d seconds.\nAID#",value); } }
+    } else {
+        response = strdup("% Unknown command. Use /help.\n");
+    }
+    free(copy);
+    return response;
+}

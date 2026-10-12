@@ -1,0 +1,16 @@
+[Unit]
+Description=AID - AI Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/aid -c /etc/aid/aid.conf
+Restart=on-failure
+RestartSec=3
+User=aid
+Group=aid
+RuntimeDirectory=aid
+
+[Install]
+WantedBy=multi-user.target
