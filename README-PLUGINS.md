@@ -1,4 +1,4 @@
-# AID 0.4.9-plugin-dev2
+# AID 0.4.9-plugin-dev3
 
 Development checkpoint derived from the 0.4.9 runtime-logging source archive.
 The official 0.5.0 release remains reserved for completed LDAP authentication.
@@ -76,6 +76,7 @@ Config < CLI < environment precedence is supported via:
 | --- | --- | --- |
 | plugins_enabled | --plugins / --no-plugins | AID_PLUGINS_ENABLED |
 | plugin_directory | --plugin-directory PATH | AID_PLUGIN_DIRECTORY |
+| ai_tools_enabled | — | AID_AI_TOOLS_ENABLED |
 
 Use the same text client, port and key as before. Example plaintext session:
 
@@ -155,7 +156,9 @@ The registry mutex protects enable state and active-call counters.
 The session mutex protects session state and authorization. No plugin callback
 runs under either mutex or the listener mutex. No plugin callback runs on the
 listener thread. Registered commands are not sent to Gemini or another
-provider and plugin output is not added to chat history in this checkpoint.
+provider and manual plugin output is not added to chat history. Automatic tool
+results are sent to the provider for the current turn only; the final reply
+is retained according to the usual session history rules.
 
 ## Writing a plugin
 
@@ -192,8 +195,22 @@ modules the first successfully registered module wins.
 Flags:
 - AID_PLUGIN_USER_CALLABLE: manual client command.
 - AID_PLUGIN_PRIVILEGED: requires privilege at queue time and dispatch time.
-- AID_PLUGIN_AI_CALLABLE: reserved metadata for future provider tool calling;
-  it does not currently allow AI calls.
+- AID_PLUGIN_AI_CALLABLE: declares an operation intended for model invocation.
+- AID_PLUGIN_AI_JSON_INPUT: explicit support for automatic invocation with
+  a serialized JSON object instead of command-line arguments. Both AI flags
+  are required. Existing ABI 1 plugins with only AI_CALLABLE are manual-only.
+  The SDK layout is unchanged. New modules with the new flag require dev3
+  or later.
+
+For AI operations, supply a JSON schema with a flat object, properties of
+type string, integer, number or boolean, an explicit required array and
+additionalProperties:false. Optional descriptions and min/max constraints
+are supported; string lengths are conservatively checked in bytes. Nested
+objects, arrays and unsupported keywords are excluded from the tool catalog.
+Use lowercase command names starting with an ASCII letter or underscore
+(after the slash). The daemon serializes the validated object into the same
+AIDPluginIO input buffer. A dual-purpose operation must handle both formats.
+Never mark a mutating, privileged or sensitive operation as an automatic tool.
   
 All native modules are trusted executable code, not sandboxed processes.
 Constructors can run at dlopen time before descriptor validation; ABI and
@@ -218,6 +235,7 @@ establish that it caused every historical OOM event on Jakku.
 make test-chunk
 make test-plugins
 make test-weather
+make test-ai-tools
 make test
 ```
 
@@ -225,47 +243,70 @@ Normal make test includes the existing encrypted UDP, serial, UNIX,
 listener-management and provider concurrency regressions. The new test uses
 a local mock provider and does not need a real API key or network service.
 
-In the build environment used for this checkpoint, json-c runtime was present
-but its development headers/pkg-config metadata were absent. A temporary
-local header declaration shim was used only for test compilation against
-the installed real libjson-c.so.5; it is not included in this archive.
-Normal builds on your system require the regular json-c development package.
-UNIX socket creation was blocked by the test environment, so the plugin suite
-was run with AID_TEST_SKIP_UNIX=1. The full old multi-listener suite has not
-been verified here. The default test setting still tests UNIX sockets.
+This checkpoint was built with upstream json-c 0.16 and 0.13.1 development
+headers and the installed real libjson-c 0.16-compatible runtime. The actual
+0.13.1 runtime still needs validation on Jakku. UNIX socket creation is blocked in
+the test environment; use the default test settings on the target system
+to exercise UNIX and full multi-listener behavior.
 
-Verified locally:
-- Both WITH_PLUGINS=1 and WITH_PLUGINS=0 builds with the test shim, no warnings.
-- Stored API key and AID1 crypto round trips.
-- UTF-8 chunk forward progress and bounded pathological overlap.
-- Plugin loading, invalid ABI/reserved command rejection, symlink and
-  writable-file rejection, /help, privilege enforcement, enable/disable.
-- Concurrent slow callback while status/disable remain available.
-- Bounded responses, invalid output length and oversized argument rejection.
-- Plaintext UDP and encrypted AID1 UDP plugin responses.
-- Ordinary AI prompts still reach a loopback mock provider, while plugin
-  requests do not.
-- Compile-time disabled loading rejects enabled config.
+## Automatic AI tools (dev3)
+
+Install the updated daemon and weather.so 0.2.0 together. Set the following
+in the global section of aid.conf and restart:
+
+```ini
+plugins_enabled=true
+plugin_directory=/usr/lib/aid/plugins
+ai_tools_enabled=true
+```
+
+The last option defaults to false. Only the Gemini generateContent adapter
+uses automatic tools in this checkpoint. Manual commands continue working
+with either setting or any provider.
+
+```text
+AID> What is the weather forecast for ZIP code 26452?
+AID> Will I need an umbrella in Rosendale, New York tomorrow?
+AID> /weather 26452
+AID> /plugins status
+```
+
+For a normal AI prompt, AID advertises eligible operations, validates each
+model-requested call, runs the existing plugin callback without holding the
+registry or session mutex, and returns the result to Gemini for the final
+answer. It preserves the model's original function-call turn and metadata.
+Multiple calls are supported, with a maximum of 32 declarations and four
+calls per provider tool conversation (including rejected calls). Only the
+final synthesis step of an auto-chunked request can use tools. The Gemini
+HTTP request and response each have a 1 MiB hard cap. Privileged operations
+are never advertised or executed by the model, even in AID# mode. A plugin
+disabled after advertisement is rejected before callback dispatch.
+
+Automatic tool execution increases provider round trips and can consume
+additional API quota. Use a client timeout of at least 180 seconds for
+testing. Tool results are untrusted external data; only install approved
+read-only modules and enable automatic tools on an appropriately restricted
+listener network. Logs identify tool dispatch without recording raw arguments
+or result contents.
+
+Provider protocol: [Gemini function calling](https://ai.google.dev/gemini-api/docs/function-calling).
+
+```sh
+make test-ai-tools
+```
+
+The mock tests exercise actual UDP dispatch, Gemini calls, function IDs and
+thought signatures, multiple calls, invalid arguments, disabled and privileged
+tools, call budget, upstream failure and ordinary/manual fallback. Real Gemini
+automatic tool calling remains to be tested on the development VM or Jakku.
 
 ## Roadmap
 
-1. Validate this native module foundation on OpenSUSE and Jakku.
-2. Weather.so direct commands and bounded geocoding/forecast networking are
-   implemented in plugin-dev2. Validate with live Open-Meteo on the VM.
-3. Provider-agnostic AI tool dispatch; advertise only enabled, authorized
-   AI-callable operations, validate inputs, cap calls and return tool results.
+1. Native module foundation and weather direct commands: tested on Jakku.
+2. Gemini automatic tool calling: implemented in dev3; live validation pending.
+3. OpenAI-compatible tool adapter using the same registry.
 4. Maps, recipes and other independent modules.
-5. Complete LDAP authentication before identifying a build as official 0.5.0.
+5. Complete LDAP authentication before official 0.5.0.
 
-AI-initiated plugin calls, live unloading, full rolling history redesign and
-LDAP authentication are not implemented in this build.
-
-## Weather module (dev2)
-
-Build explicitly with `make plugin-weather`, then install with
-`make PREFIX=/usr install-weather-plugin` while AID is stopped. With an
-existing ABI 1 daemon, no daemon rebuild is necessary. The weather module
-adds no core dependency. It passed the mock HTTP/ABI and real daemon UDP
-regressions; live Open-Meteo HTTPS testing remains to be performed on the VM.
-See [the weather module README](plugins/weather/README.md) for commands,
-limits, debugging and upstream service terms.
+Live unloading, full rolling history redesign and LDAP authentication remain
+outside this checkpoint.

@@ -1,6 +1,7 @@
 /* Optional Open-Meteo weather plugin for AID's native ABI 1. */
 #include "weather.h"
 #include <ctype.h>
+#include <json-c/json_c_version.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,6 +46,104 @@ static bool token_is(const char *input, const char *token)
            (!input[length] || isspace((unsigned char)input[length]));
 }
 
+static bool parse_location(WeatherContext *context, const char *input)
+{
+    input = skip_spaces(input);
+    size_t length = strlen(input);
+    while (length && isspace((unsigned char)input[length - 1]))
+        --length;
+    if (!length || length > WEATHER_LOCATION_MAX)
+        goto invalid;
+    for (size_t index = 0; index < length; ++index) {
+        if (iscntrl((unsigned char)input[index]))
+            goto invalid;
+    }
+    memcpy(context->location, input, length);
+    context->location[length] = '\0';
+    return true;
+
+invalid:
+    snprintf(context->error, sizeof(context->error), "Weather: invalid arguments. Try /weather --help.");
+    return false;
+}
+
+/* Structured arguments are data, never reconstructed as CLI options.
+ * Manual JSON is also safe: independently validate all fields here. */
+static bool parse_json_request(WeatherContext *context)
+{
+    const char *input = skip_spaces(context->io->input);
+    size_t length = strlen(input);
+    if (length > AID_PLUGIN_MAX_INPUT)
+        goto invalid;
+    struct json_tokener *parser = json_tokener_new_ex(8);
+    if (!parser)
+        goto invalid;
+    json_tokener_set_flags(parser, JSON_TOKENER_STRICT);
+    struct json_object *arguments = json_tokener_parse_ex(parser, input, (int)length);
+#if JSON_C_VERSION_NUM >= 0x000e00
+    size_t consumed = json_tokener_get_parse_end(parser);
+#else
+    size_t consumed = (size_t)parser->char_offset;
+#endif
+    while (consumed < length && isspace((unsigned char)input[consumed]))
+        ++consumed;
+    bool success = json_tokener_get_error(parser) == json_tokener_success &&
+                   consumed == length && json_object_is_type(arguments, json_type_object);
+    json_tokener_free(parser);
+    if (!success) {
+        json_object_put(arguments);
+        goto invalid;
+    }
+
+    context->days = 3;
+    bool location_found = false;
+    json_object_object_foreach(arguments, name, value) {
+        if (!strcmp(name, "location")) {
+            if (!json_object_is_type(value, json_type_string))
+                goto bad_arguments;
+            const char *location = json_object_get_string(value);
+            if (!location || strlen(location) != (size_t)json_object_get_string_len(value) ||
+                !parse_location(context, location))
+                goto bad_arguments;
+            location_found = true;
+        } else if (!strcmp(name, "metric")) {
+            if (!json_object_is_type(value, json_type_boolean))
+                goto bad_arguments;
+            context->metric = json_object_get_boolean(value);
+        } else if (!strcmp(name, "days")) {
+            if (!json_object_is_type(value, json_type_int) &&
+                !json_object_is_type(value, json_type_double))
+                goto bad_arguments;
+            double days = json_object_get_double(value);
+            if (!isfinite(days) || days < 1 || days > 7 || (double)(int)days != days)
+                goto bad_arguments;
+            context->days = (unsigned int)days;
+        } else if (!strcmp(name, "country")) {
+            if (!json_object_is_type(value, json_type_string))
+                goto bad_arguments;
+            const char *country = json_object_get_string(value);
+            if (!country || strlen(country) != 2 || json_object_get_string_len(value) != 2 ||
+                !((country[0] >= 'A' && country[0] <= 'Z') || (country[0] >= 'a' && country[0] <= 'z')) ||
+                !((country[1] >= 'A' && country[1] <= 'Z') || (country[1] >= 'a' && country[1] <= 'z')))
+                goto bad_arguments;
+            context->country[0] = (char)toupper((unsigned char)country[0]);
+            context->country[1] = (char)toupper((unsigned char)country[1]);
+        } else {
+            goto bad_arguments;
+        }
+    }
+    if (!location_found)
+        goto bad_arguments;
+    json_object_put(arguments);
+    return true;
+
+bad_arguments:
+    json_object_put(arguments);
+invalid:
+    snprintf(context->error, sizeof(context->error), "Weather: invalid JSON arguments.");
+    return false;
+}
+
 static bool parse_request(WeatherContext *context)
 {
     const char *input = skip_spaces(context->io->input);
@@ -77,18 +176,7 @@ static bool parse_request(WeatherContext *context)
         }
     }
 
-    size_t length = strlen(input);
-    while (length && isspace((unsigned char)input[length - 1]))
-        --length;
-    if (!length || length > WEATHER_LOCATION_MAX)
-        goto invalid;
-    for (size_t index = 0; index < length; ++index) {
-        if (iscntrl((unsigned char)input[index]))
-            goto invalid;
-    }
-    memcpy(context->location, input, length);
-    context->location[length] = '\0';
-    return true;
+    return parse_location(context, input);
 
 invalid:
     snprintf(context->error, sizeof(context->error), "Weather: invalid arguments. Try /weather --help.");
@@ -108,7 +196,8 @@ static int weather_execute(void *plugin_state, AIDPluginIO *io)
         strcmp(skip_spaces(io->input), "--help") == 0)
         return weather_append(&context, "%s", usage) ? 0 : -1;
 
-    if (parse_request(&context) && weather_resolve(&context) &&
+    bool parsed = *skip_spaces(io->input) == '{' ? parse_json_request(&context) : parse_request(&context);
+    if (parsed && weather_resolve(&context) &&
         weather_forecast(&context))
         return 0;
 
@@ -149,15 +238,15 @@ static const AIDPluginOperation operations[] = {
     {
         .name = "weather",
         .command = "/weather",
-        .description = "Current conditions and forecast by place, ZIP or coordinates. /weather --help",
+        .description = "Current conditions and 1-7 day forecast by place, ZIP or coordinates. /weather --help",
         .parameters_json =
             "{\"type\":\"object\",\"properties\":{"
-            "\"location\":{\"type\":\"string\",\"description\":\"City, ZIP or latitude,longitude\"},"
+            "\"location\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160,\"description\":\"City, ZIP or latitude,longitude\"},"
             "\"metric\":{\"type\":\"boolean\"},"
             "\"days\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":7},"
-            "\"country\":{\"type\":\"string\",\"description\":\"ISO country code\"}},"
+            "\"country\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":2,\"description\":\"ISO country code\"}},"
             "\"required\":[\"location\"],\"additionalProperties\":false}",
-        .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE,
+        .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT,
         .execute = weather_execute
     }
 };

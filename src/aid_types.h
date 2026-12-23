@@ -17,16 +17,24 @@
    typedef char gchar;
    typedef int gint;
    typedef uint64_t guint64;
-#  define TRUE 1
-#  define FALSE 0
+#  ifndef TRUE
+#   define TRUE 1
+#  endif
+#  ifndef FALSE
+#   define FALSE 0
+#  endif
 # endif
 #else
    typedef int gboolean;
    typedef char gchar;
    typedef int gint;
    typedef uint64_t guint64;
-#  define TRUE 1
-#  define FALSE 0
+#  ifndef TRUE
+#   define TRUE 1
+#  endif
+#  ifndef FALSE
+#   define FALSE 0
+#  endif
 #endif
 
 #endif

@@ -13,6 +13,6 @@
 // Function prototypes
 char *aid_provider_extract_text(DaemonContext*d,const char*raw);
 char *provider_request_once(DaemonContext *daemon_context, const char *prompt);
-char *aid_provider_send(DaemonContext*d,const char*prompt);
+char *aid_provider_send(DaemonContext *daemon_context, AidSession *session, const char *prompt);
 
 #endif

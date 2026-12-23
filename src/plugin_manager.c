@@ -84,7 +84,9 @@ static gboolean valid_descriptor(DaemonContext *dc,
             !operation->execute ||
             !(operation->flags & (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE)) ||
             (operation->flags & ~(AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED |
-                                 AID_PLUGIN_AI_CALLABLE)) ||
+                                 AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT)) ||
+            ((operation->flags & AID_PLUGIN_AI_JSON_INPUT) &&
+             (!(operation->flags & AID_PLUGIN_AI_CALLABLE) || !operation->parameters_json)) ||
             (operation->parameters_json &&
              strnlen(operation->parameters_json, 4097) > 4096))
             return FALSE;
@@ -373,6 +375,8 @@ char *aid_plugins_manage(DaemonContext *dc, AidSession *session, const char *com
 #endif
         append_line(output, &used, "Native plugins: %s (ABI %u)\nLoaded: %zu/%u\n",
                     support, AID_PLUGIN_ABI_VERSION, dc->plugins.count, AID_MAX_PLUGINS);
+        append_line(output, &used, "AI tool dispatch: %s\n",
+                    dc->plugins.ai_tools_enabled ? "enabled (Gemini)" : "disabled");
         for (size_t index = 0; index < dc->plugins.count; ++index) {
             const AidPlugin *plugin = &dc->plugins.entries[index];
             append_line(output, &used, "  %-20s %-12s %-8s active=%zu\n",
@@ -420,42 +424,12 @@ char *aid_plugins_manage(DaemonContext *dc, AidSession *session, const char *com
     return output;
 }
 
-char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
-                          const char *payload, gboolean privileged_at_enqueue,
-                          gboolean *success)
+static char *execute_reserved(DaemonContext *dc, AidPlugin *plugin,
+                              const AIDPluginOperation *operation,
+                              uint64_t session_id, gboolean privileged,
+                              const char *input, size_t input_length,
+                              gboolean *success)
 {
-    *success = FALSE;
-    pthread_mutex_lock(&session->mutex);
-    gboolean privileged = privileged_at_enqueue &&
-                          session->privilege_level == AID_PRIVILEGE_ENABLE;
-    uint64_t session_id = session->session_id;
-    pthread_mutex_unlock(&session->mutex);
-
-    AidPlugin *plugin = NULL;
-    pthread_mutex_lock(&dc->plugins.mutex);
-    const AIDPluginOperation *operation = find_operation(dc, payload, &plugin);
-    const char *error = NULL;
-    if (!operation)
-        error = "% Unknown plugin command.";
-    else if (!plugin->enabled)
-        error = "% Plugin is disabled.";
-    else if (!(operation->flags & AID_PLUGIN_USER_CALLABLE))
-        error = "% Plugin operation is not user-callable.";
-    else if ((operation->flags & AID_PLUGIN_PRIVILEGED) && !privileged)
-        error = "% Insufficient privilege. Enter enable mode first.";
-    if (error) {
-        pthread_mutex_unlock(&dc->plugins.mutex);
-        return strdup(error);
-    }
-    const char *input = skip_spaces(skip_spaces(payload) + strlen(operation->command));
-    size_t input_length = strlen(input);
-    if (input_length > AID_PLUGIN_MAX_INPUT) {
-        pthread_mutex_unlock(&dc->plugins.mutex);
-        return strdup("% Plugin input exceeds maximum size.");
-    }
-    plugin->active_calls++;
-    pthread_mutex_unlock(&dc->plugins.mutex);
-
     /* No registry, session or listener mutex held while foreign code runs. */
     char *output = calloc(1, AID_PLUGIN_MAX_OUTPUT + 1);
     if (output) {
@@ -497,4 +471,80 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
     plugin->active_calls--;
     pthread_mutex_unlock(&dc->plugins.mutex);
     return output ? output : strdup("% Plugin response allocation failed.");
+}
+
+char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
+                          const char *payload, gboolean privileged_at_enqueue,
+                          gboolean *success)
+{
+    *success = FALSE;
+    pthread_mutex_lock(&session->mutex);
+    gboolean privileged = privileged_at_enqueue &&
+                          session->privilege_level == AID_PRIVILEGE_ENABLE;
+    uint64_t session_id = session->session_id;
+    pthread_mutex_unlock(&session->mutex);
+
+    AidPlugin *plugin = NULL;
+    pthread_mutex_lock(&dc->plugins.mutex);
+    const AIDPluginOperation *operation = find_operation(dc, payload, &plugin);
+    const char *error = NULL;
+    if (!operation)
+        error = "% Unknown plugin command.";
+    else if (!plugin->enabled)
+        error = "% Plugin is disabled.";
+    else if (!(operation->flags & AID_PLUGIN_USER_CALLABLE))
+        error = "% Plugin operation is not user-callable.";
+    else if ((operation->flags & AID_PLUGIN_PRIVILEGED) && !privileged)
+        error = "% Insufficient privilege. Enter enable mode first.";
+    if (error) {
+        pthread_mutex_unlock(&dc->plugins.mutex);
+        return strdup(error);
+    }
+    const char *input = skip_spaces(skip_spaces(payload) + strlen(operation->command));
+    size_t input_length = strlen(input);
+    if (input_length > AID_PLUGIN_MAX_INPUT) {
+        pthread_mutex_unlock(&dc->plugins.mutex);
+        return strdup("% Plugin input exceeds maximum size.");
+    }
+    plugin->active_calls++;
+    pthread_mutex_unlock(&dc->plugins.mutex);
+
+    return execute_reserved(dc, plugin, operation, session_id, privileged,
+                            input, input_length, success);
+}
+
+
+char *aid_plugins_execute_ai(DaemonContext *dc, AidSession *session,
+                             const AIDPluginOperation *requested_operation,
+                             const char *json_input, gboolean *success)
+{
+    *success = FALSE;
+    if (!requested_operation || !json_input || strlen(json_input) > AID_PLUGIN_MAX_INPUT)
+        return strdup("% Invalid AI tool input.");
+
+    pthread_mutex_lock(&session->mutex);
+    gboolean stopping = session->stopping;
+    uint64_t session_id = session->session_id;
+    pthread_mutex_unlock(&session->mutex);
+    if (stopping || !atomic_load(&dc->runtime.running))
+        return strdup("% Session shutting down.");
+
+    AidPlugin *plugin = NULL;
+    pthread_mutex_lock(&dc->plugins.mutex);
+    const AIDPluginOperation *operation = find_operation(dc, requested_operation->command, &plugin);
+    const uint32_t required_flags = AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT;
+    if (!dc->plugins.ai_tools_enabled || !operation || operation != requested_operation ||
+        !plugin->enabled || (operation->flags & required_flags) != required_flags ||
+        (operation->flags & AID_PLUGIN_PRIVILEGED)) {
+        pthread_mutex_unlock(&dc->plugins.mutex);
+        return strdup("% AI tool is unavailable or unauthorized.");
+    }
+    plugin->active_calls++;
+    pthread_mutex_unlock(&dc->plugins.mutex);
+
+    AID_INFO(dc, "TOOL", "session=%llu invoking %s/%s",
+             (unsigned long long)session_id, plugin->descriptor->name, operation->name);
+    /* Never inherit enable mode for AI-initiated operations. */
+    return execute_reserved(dc, plugin, operation, session_id, FALSE,
+                            json_input, strlen(json_input), success);
 }

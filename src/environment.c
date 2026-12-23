@@ -53,6 +53,7 @@ int aid_environment_apply(DaemonContext *daemon_context)
     daemon_context->runtime.dump_config = boolean_env("AID_DUMP_CONFIG", daemon_context->runtime.dump_config);
 
     daemon_context->plugins.enabled = boolean_env("AID_PLUGINS_ENABLED", daemon_context->plugins.enabled);
+    daemon_context->plugins.ai_tools_enabled = boolean_env("AID_AI_TOOLS_ENABLED", daemon_context->plugins.ai_tools_enabled);
     replace_string_environment(&daemon_context->plugins.directory, "AID_PLUGIN_DIRECTORY");
     daemon_context->runtime.foreground = boolean_env("AID_FOREGROUND", daemon_context->runtime.foreground);
     daemon_context->runtime.verbose = boolean_env("AID_VERBOSE", daemon_context->runtime.verbose);

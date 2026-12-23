@@ -216,7 +216,7 @@ def main():
     assert descriptor.name == b"weather"
     assert descriptor.operation_count == 1
     operation = descriptor.operations[0]
-    assert operation.command == b"/weather" and operation.flags == 5
+    assert operation.command == b"/weather" and operation.flags == 13
     assert json.loads(operation.parameters_json)["required"] == ["location"]
     state = C.c_void_p()
     assert descriptor.initialize(C.byref(state)) == 0
@@ -242,7 +242,13 @@ def main():
         run("91,-80", "invalid coordinates", False)
         run("1,-181", "invalid coordinates", False)
         run("X" * 161, "invalid arguments", False)
+        run('{"location":"26452","days":0}', "invalid JSON arguments", False)
+        run('{"location":"26452","extra":true}', "invalid JSON arguments", False)
+        run('{"location":"26452"}oops', "invalid JSON arguments", False)
         assert not REQUESTS
+        response = run('{"location":"26452","days":2,"metric":true}',
+                       "Temperature: 10 C")
+        assert "2026-12-23" in response and "2026-12-24" not in response
         response = run("Weston", "multiple matching", False)
         assert "Florida" in response and "West Virginia" in response
         assert REQUESTS[-1][0] == "/v1/search"

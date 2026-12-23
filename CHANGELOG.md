@@ -1,3 +1,17 @@
+## 0.4.9-plugin-dev3 (development checkpoint)
+
+- Add provider-independent, validated AI tool registry and Gemini
+  generateContent function calling with ordered responses, preserved model
+  metadata and per-conversation call budget.
+- Automatic calls are opt-in, never privileged and recheck plugin enable
+  state at dispatch. Keep ABI 1 layout and existing manual commands.
+- Weather 0.2.0 adds structured JSON arguments; upgrade daemon and module
+  together. No new core dependencies.
+- Bound Gemini request and response bodies to 1 MiB; retain only final
+  assistant text in session history, excluding model thought parts.
+- Add mock provider/HTTP and UDP integration tests for automatic tools.
+- OpenAI-compatible tool calling and official LDAP release remain pending.
+
 ## 0.4.9-plugin-dev2 (development checkpoint)
 
 - Weather plugin 0.1.1: restore compatibility with json-c 0.13 headers,

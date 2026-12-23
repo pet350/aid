@@ -179,6 +179,7 @@ int aid_config_load(DaemonContext *dc, const char *path)
         else if (!strcasecmp(config_key,"verbose")) dc->runtime.verbose=boolean_value(config_value);
         else if (!strcasecmp(config_key,"debug")) dc->runtime.debug=boolean_value(config_value);
         else if (!strcasecmp(config_key,"plugins_enabled")) dc->plugins.enabled=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"ai_tools_enabled")) dc->plugins.ai_tools_enabled=boolean_value(config_value);
         else if (!strcasecmp(config_key,"plugin_directory")) set_string(&dc->plugins.directory,config_value);
         else if (!strcasecmp(config_key,"max_sessions")) dc->runtime.max_sessions=atoi(config_value);
         else if (!strcasecmp(config_key,"max_ai_workers")) { dc->runtime.max_ai_workers=atoi(config_value); dc->runtime.max_ai_workers_explicit=TRUE; }
@@ -276,6 +277,7 @@ void aid_config_dump(const DaemonContext *dc)
 {
     const char *io = dc->io.type==AID_IO_UNIX ? "unix" : dc->io.type==AID_IO_SERIAL ? "serial" : "udp";
     printf("plugins.enabled=%s\n", dc->plugins.enabled ? "true" : "false");
+    printf("plugins.ai_tools_enabled=%s\n", dc->plugins.ai_tools_enabled ? "true" : "false");
     printf("plugins.directory=%s\n", dc->plugins.directory ? dc->plugins.directory : "");
     printf("runtime.foreground=%s\n",dc->runtime.foreground?"true":"false");
     printf("runtime.verbose=%s\n",dc->runtime.verbose?"true":"false");

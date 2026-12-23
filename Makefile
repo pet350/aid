@@ -13,7 +13,7 @@ LDLIBS += -ldl
 else ifneq ($(WITH_PLUGINS),0)
 $(error WITH_PLUGINS must be 0 or 1)
 endif
-SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c
+SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c
 OBJ = $(SRC:.c=.o)
 DEP = $(OBJ:.o=.d) src/keygen.d
 TARGET = aid
@@ -26,7 +26,7 @@ $(KEYGEN): src/keygen.o src/crypto.o
 	$(CC) $(CFLAGS) -o $@ src/keygen.o src/crypto.o $(LDLIBS)
 $(CRYPT): src/crypt_tool.o src/crypto.o
 	$(CC) $(CFLAGS) -o $@ src/crypt_tool.o src/crypto.o $(LDLIBS)
-.PHONY: all clean test install plugins plugin-weather install-example-plugin install-weather-plugin test-plugins test-chunk test-weather
+.PHONY: all clean test install plugins plugin-weather install-example-plugin install-weather-plugin test-plugins test-chunk test-weather test-ai-tools
 WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
@@ -61,7 +61,12 @@ test-plugins: $(TARGET) $(KEYGEN) plugins/example/example.so
 	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_COMMAND='"/help"' -o tests/build/collision.so tests/plugin_fixture.c
 	$(CC) $(CFLAGS) -Isrc -o tests/build/encrypted-client tests/test_encrypted_udp.c src/crypto.o $(LDLIBS)
 	python3 tests/test_plugins.py ./$(TARGET) tests/build plugins/example/example.so tests/build/encrypted-client
-test: test-plugins test-weather
+test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_WEATHER_TEST -o tests/build/weather-ai-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
+	python3 tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
+test: test-plugins test-weather test-ai-tools
 endif
 
 test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk

@@ -14,8 +14,12 @@
 
 #define AID_PLUGIN_USER_CALLABLE (1u << 0)
 #define AID_PLUGIN_PRIVILEGED    (1u << 1)
-/* Metadata only in ABI 1 checkpoint; AI dispatch is not implemented yet. */
+/* AI-callable metadata; automatic dispatch also requires AI_JSON_INPUT. */
 #define AID_PLUGIN_AI_CALLABLE   (1u << 2)
+/* Opt in to structured JSON input for automatic (non-privileged) calls.
+ * For a dual-purpose operation, manual input remains CLI text; AI input
+ * is a serialized JSON object. An AI-only operation is also valid. */
+#define AID_PLUGIN_AI_JSON_INPUT (1u << 3)
 
 typedef struct {
     uint32_t struct_size;
@@ -38,7 +42,7 @@ typedef struct {
     const char *name;           /* Unique within a plugin. */
     const char *command;        /* /lowercase-name, one token. */
     const char *description;
-    const char *parameters_json; /* Optional future AI tool schema. */
+    const char *parameters_json; /* Optional JSON object parameter schema. */
     uint32_t flags;
     AIDPluginExecute execute;
 } AIDPluginOperation;

@@ -1,4 +1,4 @@
-# AID weather plugin 0.1.1
+# AID weather plugin 0.2.0
 
 A native, optional C module for ABI 1. It uses Open-Meteo's geocoding and
 forecast APIs directly, independent of the configured AID AI provider. It
@@ -18,9 +18,9 @@ sudo systemctl start aid
 ```
 
 Use the PREFIX/PLUGIN_DIR appropriate for your existing installation. This
-builds and installs only weather.so; no daemon rebuild is necessary if the
-previous ABI 1 plugin checkpoint is already installed. If upgrading the daemon
-itself, use the normal build/install procedure in README-PLUGINS.md. Both
+builds and installs only weather.so; version 0.2.0 requires the dev3 daemon
+or newer because it uses the new structured-input flag. Upgrade the daemon
+together with the module using README-PLUGINS.md. Both
 plugins and the daemon use libcurl and json-c (0.13.1 and newer; the parser selects the legacy offset API
 automatically with older headers). No additional core packages are introduced.
 
@@ -104,15 +104,22 @@ The production module has fixed HTTPS endpoints and normal certificate
 verification. The loopback endpoint override exists only in a separately
 compiled test fixture and is absent from the installable binary.
 
-AI-callable metadata is advertised for a future tool-dispatch version.
-ABI 1 currently supports explicit /weather commands only: AID does not yet
-automatically call it from natural-language prompts or add weather results
-to AI chat history.
+For automatic invocation from normal Gemini prompts, also set
+`ai_tools_enabled=true` in the global daemon config and restart. The weather
+operation accepts structured JSON input (location, optional country, days
+and metric) as well as its original command-line syntax. AID validates the
+arguments, invokes the module and returns its result to Gemini to formulate
+a natural-language reply. For example: "What is the forecast for Weston,
+West Virginia tomorrow?" Manual /weather commands do not use AI quota;
+automatic calls require additional provider requests. See README-PLUGINS.md
+for security boundaries and call limits. Weather 0.2.0 is tested against
+mock Gemini and Open-Meteo endpoints; live Gemini calls remain unverified.
 
 ## Testing
 
 ```sh
 make test-weather
+make test-ai-tools
 ```
 
 The regression suite uses Python 3's standard library and an in-process

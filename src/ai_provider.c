@@ -14,6 +14,7 @@
 #include "ai_provider.h"
 #include "openai.h"
 #include "gemini.h"
+#include "gemini_tools.h"
 #include "auto_chunk.h"
 #include "logging.h"
 
@@ -35,26 +36,16 @@ static char *extract_openai(struct json_object *response_json) {
 }
 
 static char *extract_gemini(struct json_object *response_json) {
-    struct json_object *candidates_array=NULL;
-    struct json_object *current_object=NULL;
-    struct json_object *parts_array=NULL;
-    struct json_object *text_object=NULL;
-
-    if (!json_object_object_get_ex(response_json, "candidates", &candidates_array) || json_object_array_length(candidates_array)<1 ) {
+    struct json_object *candidates = NULL;
+    struct json_object *content = NULL;
+    if (!json_object_object_get_ex(response_json, "candidates", &candidates) ||
+        !json_object_is_type(candidates, json_type_array) ||
+        !json_object_array_length(candidates))
         return NULL;
-    }
-
-    current_object=json_object_array_get_idx(candidates_array,0);
-    if (!json_object_object_get_ex(current_object,"content",&current_object) || !json_object_object_get_ex(current_object,"parts",&parts_array) || json_object_array_length(parts_array)<1) {
+    struct json_object *candidate = json_object_array_get_idx(candidates, 0);
+    if (!json_object_object_get_ex(candidate, "content", &content))
         return NULL;
-    }
-
-    text_object=json_object_array_get_idx(parts_array,0);
-    if (!json_object_object_get_ex(text_object,"text",&text_object)) {
-        return NULL;
-    }
-
-    return strdup(json_object_get_string(text_object));
+    return aid_gemini_content_text(content);
 }
 
 char *aid_provider_extract_text(DaemonContext *daemon_context, const char *raw_response) {
@@ -102,7 +93,24 @@ char *provider_request_once(DaemonContext *daemon_context, const char *prompt) {
     return assistant_text;
 }
 
-char *aid_provider_send(DaemonContext *daemon_context, const char *prompt) {
+static char *provider_request_for_session(DaemonContext *dc, AidSession *session,
+                                          const char *prompt)
+{
+    if (session && !strcasecmp(dc->provider.provider, "gemini")) {
+        AidToolContext tools;
+        aid_tools_init(&tools, session);
+        if (tools.count) {
+            char *response = aid_gemini_tools_send(dc, &tools, prompt);
+            aid_tools_free(&tools);
+            return response;
+        }
+        aid_tools_free(&tools);
+    }
+    return provider_request_once(dc, prompt);
+}
+
+char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
+                        const char *prompt) {
     if (!prompt) {
         return NULL;
     }
@@ -114,7 +122,7 @@ char *aid_provider_send(DaemonContext *daemon_context, const char *prompt) {
     }
 
     if (chunks->len == 1) {
-        char *response_text = provider_request_once(daemon_context, chunks->items[0]);
+        char *response_text = provider_request_for_session(daemon_context, session, chunks->items[0]);
         aid_auto_chunks_free(chunks);
         return response_text;
     }
@@ -161,7 +169,7 @@ char *aid_provider_send(DaemonContext *daemon_context, const char *prompt) {
                                  chunk_index + 1, chunk_response);
         free(chunk_response);
     }
-    char *final_response = provider_request_once(daemon_context, combined_analysis);
+    char *final_response = provider_request_for_session(daemon_context, session, combined_analysis);
     free(combined_analysis);
     aid_auto_chunks_free(chunks);
     return final_response;

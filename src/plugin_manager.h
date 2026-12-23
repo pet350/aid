@@ -12,4 +12,10 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
                           const char *payload, gboolean privileged_at_enqueue,
                           gboolean *success);
 
+/* Internal dispatch: operation must be a registered, currently enabled AI
+ * operation. The caller must validate the JSON against the advertised schema. */
+char *aid_plugins_execute_ai(DaemonContext *dc, AidSession *session,
+                             const AIDPluginOperation *operation,
+                             const char *json_input, gboolean *success);
+
 #endif

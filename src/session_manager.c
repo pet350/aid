@@ -237,7 +237,7 @@ static void *session_worker(void *argument)
 
             guint64 retries_before = worker_context.retry.total_retries;
             if (acquire_ai_worker_slot(daemon_context)) {
-                response = aid_provider_send(&worker_context, provider_prompt);
+                response = aid_provider_send(&worker_context, session, provider_prompt);
                 release_ai_worker_slot(daemon_context);
             } else {
                 worker_context.error.last_error = strdup("AID is shutting down");

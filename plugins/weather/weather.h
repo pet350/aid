@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <json-c/json.h>
 
-#define WEATHER_VERSION "0.1.1"
+#define WEATHER_VERSION "0.2.0"
 #define WEATHER_LOCATION_MAX 160
 #define WEATHER_BODY_MAX (128u * 1024u)
 

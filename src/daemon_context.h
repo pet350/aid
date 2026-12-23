@@ -262,6 +262,7 @@ typedef struct {
 
 typedef struct {
     gboolean enabled;
+    gboolean ai_tools_enabled;
     gchar *directory;
     pthread_mutex_t mutex;
     size_t count;
