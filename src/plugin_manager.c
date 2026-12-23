@@ -47,7 +47,7 @@ static gboolean reserved_command(const char *command)
     static const char *reserved[] = {
         "/help", "/version", "/status", "/stats", "/session", "/sessions",
         "/listener", "/listeners", "/log", "/debug", "/verbose", "/enable",
-        "/disable", "/ai", "/dump", "/quit", "/exit", "/plugins"
+        "/disable", "/auth", "/ai", "/dump", "/quit", "/exit", "/plugins"
     };
     for (size_t index = 0; index < sizeof(reserved) / sizeof(reserved[0]); ++index) {
         if (!strcmp(command, reserved[index]))

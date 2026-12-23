@@ -15,6 +15,8 @@
 #include "config.h"
 #include "crypto.h"
 #include "logging.h"
+#include "ldap_auth.h"
+#include <openssl/crypto.h>
 
 static char *trim(char *text)
 {
@@ -41,6 +43,50 @@ static void set_string(gchar **destination, const char *value)
 {
     free(*destination);
     *destination = strdup(value);
+}
+
+static int ldap_scope_value(const char *value)
+{
+    if (!strcasecmp(value, "base")) return 0;
+    if (!strcasecmp(value, "one") || !strcasecmp(value, "onelevel")) return 1;
+    if (!strcasecmp(value, "sub") || !strcasecmp(value, "subtree")) return 2;
+    return -1;
+}
+
+static int config_ldap_value(DaemonContext *dc, const char *key, const char *value)
+{
+    AidLdapConfig *config = &dc->ldap.config;
+    if (!strcasecmp(key, "enabled") || !strcasecmp(key, "allow_legacy_encrypted")) {
+        gboolean enabled = boolean_value(value);
+        if (!enabled && strcasecmp(value, "false") && strcasecmp(value, "no") &&
+            strcasecmp(value, "off") && strcmp(value, "0")) return -1;
+        if (!strcasecmp(key, "enabled")) dc->ldap.enabled = enabled;
+        else config->allow_legacy_encrypted = enabled;
+    } else if (!strcasecmp(key, "server_uri")) set_string(&config->server_uri, value);
+    else if (!strcasecmp(key, "base_dn")) set_string(&config->base_dn, value);
+    else if (!strcasecmp(key, "user_ou")) set_string(&config->user_ou, value);
+    else if (!strcasecmp(key, "group_ou")) set_string(&config->group_ou, value);
+    else if (!strcasecmp(key, "username_attribute")) set_string(&config->username_attribute, value);
+    else if (!strcasecmp(key, "required_group")) set_string(&config->required_group, value);
+    else if (!strcasecmp(key, "lookup_bind_dn")) set_string(&config->lookup_bind_dn, value);
+    else if (!strcasecmp(key, "lookup_password")) {
+        if (config->lookup_password)
+            OPENSSL_cleanse(config->lookup_password, strlen(config->lookup_password));
+        set_string(&config->lookup_password, value);
+    } else if (!strcasecmp(key, "ca_file")) set_string(&config->ca_file, value);
+    else if (!strcasecmp(key, "user_scope")) {
+        config->user_scope = ldap_scope_value(value);
+        if (config->user_scope < 0) return -1;
+    } else if (!strcasecmp(key, "group_scope")) {
+        config->group_scope = ldap_scope_value(value);
+        if (config->group_scope < 0) return -1;
+    } else if (!strcasecmp(key, "timeout_seconds")) {
+        char *end = NULL;
+        long timeout = strtol(value, &end, 10);
+        if (end == value || *end || timeout < 1 || timeout > 15) return -1;
+        config->timeout_seconds = (int)timeout;
+    } else return -1;
+    return 0;
 }
 
 static gboolean valid_listener_name(const char *name)
@@ -124,6 +170,7 @@ int aid_config_load(DaemonContext *dc, const char *path)
     char line[8192];
     int line_number=0;
     AidListener *current_listener = NULL;
+    gboolean ldap_section = FALSE;
 
     while (fgets(line,sizeof(line),config_file)) {
         line_number++;
@@ -140,6 +187,8 @@ int aid_config_load(DaemonContext *dc, const char *path)
             *close_bracket = '\0';
             char *section = trim(line_text + 1);
             current_listener = NULL;
+            ldap_section = !strcasecmp(section, "ldap");
+            if (ldap_section) continue;
             const char *listener_name = NULL;
             if (!strncasecmp(section, "listener:", 9)) listener_name = trim(section + 9);
             else if (!strncasecmp(section, "listener ", 9)) listener_name = trim(section + 9);
@@ -170,6 +219,14 @@ int aid_config_load(DaemonContext *dc, const char *path)
         *equals_sign = '\0';
         char *config_key = trim(line_text);
         char *config_value = trim(equals_sign + 1);
+        if (ldap_section) {
+            if (config_ldap_value(dc, config_key, config_value)) {
+                daemon_context_error(dc, "config:%d: invalid LDAP setting '%s'", line_number, config_key);
+                fclose(config_file);
+                return -1;
+            }
+            continue;
+        }
         if (current_listener) {
             if (config_listener_value(dc, current_listener, config_key, config_value) != 0) { fclose(config_file); return -1; }
             continue;
@@ -255,6 +312,7 @@ int aid_config_finalize(DaemonContext *dc)
                              dc->listeners.count, dc->runtime.max_listeners);
         return -1;
     }
+    if (aid_ldap_validate(dc) < 0) return -1;
     const char *api_key_env=getenv("AID_API_KEY");
     if (api_key_env && *api_key_env) set_string(&dc->provider.api_key,api_key_env);
 
@@ -276,6 +334,14 @@ int aid_config_finalize(DaemonContext *dc)
 void aid_config_dump(const DaemonContext *dc)
 {
     const char *io = dc->io.type==AID_IO_UNIX ? "unix" : dc->io.type==AID_IO_SERIAL ? "serial" : "udp";
+    printf("ldap.enabled=%s\n", dc->ldap.enabled ? "true" : "false");
+#ifdef WITH_LDAP
+    printf("ldap.compiled=true\n");
+#else
+    printf("ldap.compiled=false\n");
+#endif
+    printf("ldap.lookup_password_configured=%s\n", dc->ldap.config.lookup_password && *dc->ldap.config.lookup_password ? "yes" : "no");
+    printf("ldap.allow_legacy_encrypted=%s\n", dc->ldap.config.allow_legacy_encrypted ? "true" : "false");
     printf("plugins.enabled=%s\n", dc->plugins.enabled ? "true" : "false");
     printf("plugins.ai_tools_enabled=%s\n", dc->plugins.ai_tools_enabled ? "true" : "false");
     printf("plugins.directory=%s\n", dc->plugins.directory ? dc->plugins.directory : "");

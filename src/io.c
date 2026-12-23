@@ -8,6 +8,8 @@
 #include "crypto.h"
 #include "session_manager.h"
 #include "commands.h"
+#include "ldap_auth.h"
+#include <openssl/crypto.h>
 
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -612,7 +614,16 @@ static int enqueue_buffered_request(DaemonContext *daemon_context, AidSession *s
         }
     }
 
-    char *command_response = aid_commands_handle_session(daemon_context, session, decrypted_payload);
+    char *command_response = NULL;
+    if (aid_ldap_handle_input(daemon_context, session, decrypted_payload, &command_response)) {
+        int send_result = command_response ? aid_io_send_session(daemon_context, session, command_response) : 0;
+        OPENSSL_cleanse(decrypted_payload, strlen(decrypted_payload));
+        OPENSSL_cleanse(session->input_buffer, request_length);
+        free(decrypted_payload);
+        free(command_response);
+        return send_result;
+    }
+    command_response = aid_commands_handle_session(daemon_context, session, decrypted_payload);
     if (command_response) {
         int send_result = aid_io_send_session(daemon_context, session, command_response);
         free(command_response);
@@ -651,7 +662,7 @@ static int process_stream_input(DaemonContext *daemon_context, AidSession *sessi
             size_t remaining_length = session->input_length - consumed_length;
             memmove(session->input_buffer, session->input_buffer + consumed_length, remaining_length);
             session->input_length = remaining_length;
-            session->input_buffer[remaining_length] = '\0';
+            OPENSSL_cleanse(session->input_buffer + remaining_length, consumed_length + 1);
             continue;
         }
         if (!end_of_stream) break;
@@ -755,7 +766,15 @@ static int service_udp(DaemonContext *daemon_context, AidListener *listener, int
             session = aid_session_create(daemon_context, AID_IO_UDP, -1, &peer_address, peer_length, listener_index);
             if (!session) { free(decrypted_payload); continue; }
         }
-        char *command_response = aid_commands_handle_session(daemon_context, session, payload);
+        char *command_response = NULL;
+        if (aid_ldap_handle_input(daemon_context, session, payload, &command_response)) {
+            if (command_response) aid_io_send_session(daemon_context, session, command_response);
+            OPENSSL_cleanse(payload, strlen(payload));
+            free(command_response);
+            free(decrypted_payload);
+            continue;
+        }
+        command_response = aid_commands_handle_session(daemon_context, session, payload);
         if (command_response) {
             aid_io_send_session(daemon_context, session, command_response);
             free(command_response);

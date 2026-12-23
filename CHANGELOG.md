@@ -1,3 +1,18 @@
+## 0.4.9-ldap-dev1 (development checkpoint)
+
+- Integrate optional LDAP enable authentication with a dedicated idle worker
+  owned by DaemonContext; runtime remains disabled by default.
+- Support LDAPS and mandatory StartTLS, verified CA, lookup bind, unique user
+  and group search, direct DN membership, separate user credential bind.
+- Add per-session authentication stages and explicit credential frames,
+  cancellation, bounded single-job admission, secret-free logging and
+  fail-closed privilege transitions. Local password is not a fallback.
+- Default authentication transport to UNIX; legacy encrypted transport is
+  opt-in for independently protected networks. Plain UDP is refused.
+- Add WITH_LDAP=0 for minimal builds and test-ldap with TLS protocol fixture.
+- Provide prompt-aware local admin console. Live directory integration and
+  remote text-client support remain release validation tasks.
+
 ## 0.4.9-plugin-dev4 (development checkpoint)
 
 - Add OpenAI-compatible Chat Completions automatic tool adapter, using the

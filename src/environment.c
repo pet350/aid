@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdio.h>
+#include <openssl/crypto.h>
 
 static const char *environment_value_for(const char *name)
 {
@@ -48,6 +49,13 @@ static void replace_size_environment(size_t *destination, const char *name)
 
 int aid_environment_apply(DaemonContext *daemon_context)
 {
+    const char *ldap_password = environment_value_for("AID_LDAP_LOOKUP_PASSWORD");
+    if (ldap_password) {
+        if (daemon_context->ldap.config.lookup_password)
+            OPENSSL_cleanse(daemon_context->ldap.config.lookup_password,
+                            strlen(daemon_context->ldap.config.lookup_password));
+        replace_string_environment(&daemon_context->ldap.config.lookup_password, "AID_LDAP_LOOKUP_PASSWORD");
+    }
     daemon_context->runtime.help_requested = boolean_env("AID_HELP", daemon_context->runtime.help_requested);
     daemon_context->runtime.version_requested = boolean_env("AID_VERSION", daemon_context->runtime.version_requested);
     daemon_context->runtime.dump_config = boolean_env("AID_DUMP_CONFIG", daemon_context->runtime.dump_config);

@@ -1,3 +1,8 @@
+# LDAP development checkpoint
+
+See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
+worker, setup, prompt-aware local test console and validation instructions.
+
 # Plugin development checkpoint
 
 See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev4

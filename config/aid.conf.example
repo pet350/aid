@@ -1,4 +1,4 @@
-# AID 0.4.4 configuration
+# AID 0.4.9 LDAP development configuration
 # Precedence: config file < command line < environment (AID_*).
 # Named listeners allow several transports/endpoints in one AID process.
 
@@ -57,6 +57,30 @@ auto_chunk_overlap=1024
 ai_retry_enabled=true
 ai_retry_max_retries=3
 ai_retry_delay_sec=2
+
+# ---------------- LDAP ENABLE AUTH ----------------
+# Optional. If enabled=true, LDAP replaces the local enable password.
+# No fallback on directory failure. Place before named listener sections.
+[ldap]
+enabled=false
+# server_uri=ldaps://directory.example.org:636
+# ldap://directory.example.org:389 also works, but requires StartTLS.
+# base_dn=dc=example,dc=org
+# user_ou=ou=users
+# group_ou=ou=groups
+username_attribute=uid
+# For AD/Samba use username_attribute=sAMAccountName.
+# required_group=aid-admins
+# lookup_bind_dn=cn=aid-lookup,ou=services,dc=example,dc=org
+# lookup_password=REPLACE_ME
+# Prefer a protected AID_LDAP_LOOKUP_PASSWORD environment file.
+# ca_file=/etc/aid/directory-ca.pem
+user_scope=sub
+group_scope=sub
+timeout_seconds=5
+# AID1 has no message integrity/replay protection. Leave false unless the
+# encrypted listener is independently protected and used for trusted tests.
+allow_legacy_encrypted=false
 
 # ---------------- NAMED LISTENERS ----------------
 # UDP endpoint 1. Keep encryption=true if using the encrypted AID text client.

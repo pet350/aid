@@ -347,6 +347,9 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         response = aid_plugins_manage(daemon_context, session, command);
     } else if (!strcmp(command, "/version")) {
         response = command_response("AID %s\n", AID_VERSION);
+    } else if (daemon_context->ldap.enabled &&
+               (!strcmp(command, "/enable") || !strncmp(command, "/enable ", 8))) {
+        response = strdup("% LDAP requires exact /enable command and authentication prompts.");
     } else if (!strcmp(command, "/enable")) {
         if (!daemon_context->security.enable_password_hash || !*daemon_context->security.enable_password_hash) {
             response = strdup("Enable authentication is not configured.\n");

@@ -1,20 +1,15 @@
 #ifndef AID_LDAP_AUTH_H
 #define AID_LDAP_AUTH_H
 
-#include <pthread.h>
-#include <stdbool.h>
-#include <stddef.h>
-
-/* Configuration strings are owned by the caller and must remain valid while
- * the worker runs. LDAP credentials must never be logged. */
 #include "daemon_context.h"
 
-/* Single-slot queue: callers wait for the worker to finish. Never call while
- * holding session, listener, or I/O mutexes. */
-int aid_ldap_worker_start(AidLdapWorker *worker, const AidLdapConfig *config);
-AidLdapResult aid_ldap_worker_authenticate(AidLdapWorker *worker,
-                                             const char *username,
-                                             const char *password);
-void aid_ldap_worker_stop(AidLdapWorker *worker);
-
+int aid_ldap_validate(DaemonContext *dc);
+int aid_ldap_worker_start(DaemonContext *dc);
+void aid_ldap_worker_stop(DaemonContext *dc);
+void aid_ldap_service(DaemonContext *dc);
+/* Returns TRUE for all authentication frames, even when no immediate reply
+ * is available. Credentials must never fall through to the AI queue. */
+gboolean aid_ldap_handle_input(DaemonContext *dc, AidSession *session,
+                               const char *payload, char **response);
+void aid_ldap_config_free(DaemonContext *dc);
 #endif

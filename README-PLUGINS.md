@@ -349,9 +349,8 @@ provider support and UNIX/serial tests still need target-system verification.
 2. Gemini automatic tool calling: verified on Jakku in dev3.
 3. DaemonContext and worker-flow ownership cleanup: dev3a.
 4. OpenAI-compatible tool adapter using the same registry: dev4, mock-tested.
-5. Return to LDAP authentication and validate the optional worker, group
-   membership and privilege transition before official 0.5.0.
+5. LDAP authentication worker: see [README-LDAP.md](README-LDAP.md);
+   validate on a deployed directory before official 0.5.0.
 6. Maps, recipes, plugin-specific configuration and other independent modules.
 
-Live unloading, full rolling history redesign and LDAP authentication remain
-outside this checkpoint.
+Live unloading and full rolling history redesign remain outside this checkpoint.

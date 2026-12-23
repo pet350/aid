@@ -173,6 +173,7 @@ static void *session_worker(void *argument)
         session->request_head = request->next;
         if (!session->request_head) session->request_tail = NULL;
         if (session->queued_requests > 0) session->queued_requests--;
+        session->request_active = TRUE;
         size_t queued_after_dequeue = session->queued_requests;
         pthread_mutex_unlock(&session->mutex);
 
@@ -313,6 +314,7 @@ static void *session_worker(void *argument)
         free(request);
 
         pthread_mutex_lock(&session->mutex);
+        session->request_active = FALSE;
         gboolean close_after_response = session->input_closed && !session->request_head;
         pthread_mutex_unlock(&session->mutex);
         if (close_after_response) break;
@@ -434,6 +436,8 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
     session->requests_completed = 0;
     session->requests_failed = 0;
     session->privilege_level = AID_PRIVILEGE_USER;
+    memset(&session->auth, 0, sizeof(session->auth));
+    session->request_active = FALSE;
     session->chunk = daemon_context->chunk;
     pthread_mutex_unlock(&session->mutex);
 

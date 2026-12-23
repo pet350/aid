@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include "daemon_context.h"
 #include "plugin_manager.h"
+#include "ldap_auth.h"
 
 #ifndef AID_PLUGIN_DIR
 #define AID_PLUGIN_DIR "/usr/local/lib/aid/plugins"
@@ -51,6 +52,11 @@ void daemon_context_init(DaemonContext *daemon_context)
     daemon_context->provider.model = strdup("gemini-2.5-flash");
     daemon_context->provider.base_url = strdup("https://api.openai.com/v1");
     daemon_context->provider.endpoint = strdup("chat/completions");
+
+    daemon_context->ldap.config.username_attribute = strdup("uid");
+    daemon_context->ldap.config.user_scope = 2; /* subtree */
+    daemon_context->ldap.config.group_scope = 2;
+    daemon_context->ldap.config.timeout_seconds = 5;
 
     daemon_context->security.enabled = FALSE;
     daemon_context->security.enable_password_hash = NULL;
@@ -101,6 +107,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     if (!daemon_context) return;
 
     daemon_context->runtime.running = FALSE;
+    aid_ldap_worker_stop(daemon_context);
 
     for (size_t session_index = 0; session_index < AID_MAX_SESSIONS; session_index++) {
         AidSession *session = &daemon_context->sessions.entries[session_index];
@@ -148,6 +155,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     free(daemon_context->provider.auth_scheme);
     free(daemon_context->provider.query_key_name);
     free(daemon_context->provider.api_key);
+    aid_ldap_config_free(daemon_context);
     free(daemon_context->security.master_key);
     free(daemon_context->security.enable_password_hash);
     free(daemon_context->security.encrypted_api_key);

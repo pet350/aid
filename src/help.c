@@ -36,6 +36,8 @@ char *aid_help_response(DaemonContext *dc, gboolean privileged)
         "  /ai retry status      Display AI retry settings\n"
         "  /enable [password]    Enter privileged EXEC mode\n"
         "  /disable              Return to user EXEC mode\n"
+        "  /auth cancel          Cancel LDAP authentication\n"
+        "  LDAP: /enable prompts for username and password (prompt-aware client).\n"
         "\n"
         "PRIVILEGED EXEC COMMANDS (AID#)\n"
         "------------------------------\n"

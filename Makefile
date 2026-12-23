@@ -2,6 +2,7 @@ CC ?= gcc
 PREFIX ?= /usr/local
 PYTHON ?= python3
 WITH_PLUGINS ?= 1
+WITH_LDAP ?= 1
 PLUGIN_DIR ?= $(PREFIX)/lib/aid/plugins
 PLUGIN_CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11 -pthread
@@ -14,7 +15,13 @@ LDLIBS += -ldl
 else ifneq ($(WITH_PLUGINS),0)
 $(error WITH_PLUGINS must be 0 or 1)
 endif
-SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c
+ifeq ($(WITH_LDAP),1)
+CFLAGS += -DWITH_LDAP
+LDLIBS += -lldap -llber
+else ifneq ($(WITH_LDAP),0)
+$(error WITH_LDAP must be 0 or 1)
+endif
+SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
 OBJ = $(SRC:.c=.o)
 DEP = $(OBJ:.o=.d) src/keygen.d
 TARGET = aid
@@ -95,3 +102,12 @@ ifeq ($(WITH_PLUGINS),1)
 endif
 
 -include $(DEP)
+
+ifeq ($(WITH_LDAP),1)
+.PHONY: test-ldap
+test-ldap: $(TARGET) $(KEYGEN)
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) -Isrc -fPIC -shared -o tests/build/test-ldap-crypto.so src/crypto.c -lcrypto
+	$(PYTHON) tests/test_ldap.py ./$(TARGET) tests/build/test-ldap-crypto.so
+test: test-ldap
+endif

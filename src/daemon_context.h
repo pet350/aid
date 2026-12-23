@@ -15,10 +15,13 @@
 #include <stdatomic.h>
 #include <sys/socket.h>
 #include <pthread.h>
+#include <time.h>
 #include "aid_types.h"
 #include "../include/aid_plugin.h"
 
 #define AID_MAX_PLUGINS 32
+#define AID_LDAP_USERNAME_MAX 256
+#define AID_LDAP_PASSWORD_MAX 1024
 #define AID_MAX_SESSIONS 32
 #define AID_MAX_LISTENERS 32
 #define AID_DEFAULT_AI_WORKERS 8
@@ -168,6 +171,20 @@ typedef enum {
     AID_PRIVILEGE_ENABLE = 1
 } AidPrivilegeLevel;
 
+typedef enum {
+    AID_AUTH_IDLE,
+    AID_AUTH_USERNAME,
+    AID_AUTH_PASSWORD,
+    AID_AUTH_PENDING
+} AidAuthStage;
+
+typedef struct {
+    AidAuthStage stage;
+    guint64 generation;
+    time_t deadline;
+    char username[AID_LDAP_USERNAME_MAX + 1];
+} AidSessionAuth;
+
 typedef struct AidSession {
     gboolean initialized;
     gboolean active;
@@ -176,6 +193,8 @@ typedef struct AidSession {
     gboolean connection_open;
     gboolean input_closed;
     AidPrivilegeLevel privilege_level;
+    AidSessionAuth auth;
+    gboolean request_active;
 
     guint64 session_id;
     guint64 next_request_id;
@@ -210,20 +229,22 @@ typedef struct AidSession {
     AidChunk chunk;
 } AidSession;
 
-/* LDAP configuration and worker lifecycle are owned by DaemonContext.
- * LDAP requests and credentials remain private to ldap_auth.c. */
+/* LDAP configuration is immutable after startup. Only the LDAP worker
+ * owns a live directory connection. Results are delivered by the I/O loop. */
 typedef struct {
-    const char *server_uri;
-    const char *base_dn;
-    const char *user_ou;
-    const char *group_ou;
-    const char *username_attribute;
-    const char *required_group;
-    const char *lookup_bind_dn;
-    const char *lookup_password;
+    gchar *server_uri;
+    gchar *base_dn;
+    gchar *user_ou;
+    gchar *group_ou;
+    gchar *username_attribute;
+    gchar *required_group;
+    gchar *lookup_bind_dn;
+    gchar *lookup_password;
+    gchar *ca_file;
     int user_scope;
     int group_scope;
     int timeout_seconds;
+    gboolean allow_legacy_encrypted;
 } AidLdapConfig;
 
 typedef enum {
@@ -233,15 +254,21 @@ typedef enum {
     AID_LDAP_SHUTDOWN
 } AidLdapResult;
 
-typedef struct AidLdapRequest AidLdapRequest;
 typedef struct {
     pthread_t thread;
     pthread_mutex_t mutex;
     pthread_cond_t condition;
-    AidLdapRequest *pending;
     bool running;
     bool stopping;
-    AidLdapConfig config;
+    bool queued;
+    bool working;
+    bool completed;
+    size_t session_index;
+    guint64 session_id;
+    guint64 generation;
+    char username[AID_LDAP_USERNAME_MAX + 1];
+    char password[AID_LDAP_PASSWORD_MAX + 1];
+    AidLdapResult result;
 } AidLdapWorker;
 
 typedef struct {
