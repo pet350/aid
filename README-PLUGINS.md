@@ -1,4 +1,4 @@
-# AID 0.4.9-plugin-dev3a
+# AID 0.4.9-plugin-dev4
 
 Development checkpoint derived from the 0.4.9 runtime-logging source archive.
 The official 0.5.0 release remains reserved for completed LDAP authentication.
@@ -269,9 +269,10 @@ headers and the installed real libjson-c 0.16-compatible runtime. The actual
 the test environment; use the default test settings on the target system
 to exercise UNIX and full multi-listener behavior.
 
-## Automatic AI tools (dev3)
+## Automatic AI tools (dev4)
 
-Install the updated daemon and weather.so 0.2.0 together. Set the following
+Install the updated daemon and weather.so 0.2.0 (the module from dev3 can
+be reused). Set the following
 in the global section of aid.conf and restart:
 
 ```ini
@@ -280,9 +281,23 @@ plugin_directory=/usr/lib/aid/plugins
 ai_tools_enabled=true
 ```
 
-The last option defaults to false. Only the Gemini generateContent adapter
-uses automatic tools in this checkpoint. Manual commands continue working
-with either setting or any provider.
+The last option defaults to false. Both Gemini generateContent and standard
+OpenAI-compatible Chat Completions can use automatic tools. The configured
+model and endpoint must support the relevant tool protocol. Manual commands
+continue working with either setting or any provider. If your model does not
+support tools, set ai_tools_enabled=false.
+
+Example for an OpenAI-compatible endpoint (choose a tool-capable model):
+
+```ini
+provider=GPT
+model=YOUR_TOOL_CAPABLE_MODEL
+provider_base_url=https://api.openai.com/v1
+provider_endpoint=chat/completions
+```
+
+Use credentials appropriate for your chosen provider. Gemini configuration
+is unchanged.
 
 ```text
 AID> What is the weather forecast for ZIP code 26452?
@@ -293,12 +308,16 @@ AID> /plugins status
 
 For a normal AI prompt, AID advertises eligible operations, validates each
 model-requested call, runs the existing plugin callback without holding the
-registry or session mutex, and returns the result to Gemini for the final
-answer. It preserves the model's original function-call turn and metadata.
+registry or session mutex, and returns the result to the configured provider
+for the final answer. Gemini preserves the original function-call turn and
+metadata; Chat Completions replays an assistant tool-call message followed by
+one role=tool result per matching tool_call_id. AID rejects duplicate IDs,
+incomplete calls and oversized batches before dispatch. At the budget limit
+the OpenAI-compatible request sets tool_choice=none.
 Multiple calls are supported, with a maximum of 32 declarations and four
 calls per provider tool conversation (including rejected calls). Only the
-final synthesis step of an auto-chunked request can use tools. The Gemini
-HTTP request and response each have a 1 MiB hard cap. Privileged operations
+final synthesis step of an auto-chunked request can use tools. Both adapters
+cap HTTP request and response bodies at 1 MiB. Privileged operations
 are never advertised or executed by the model, even in AID# mode. A plugin
 disabled after advertisement is rejected before callback dispatch.
 
@@ -309,25 +328,27 @@ read-only modules and enable automatic tools on an appropriately restricted
 listener network. Logs identify tool dispatch without recording raw arguments
 or result contents.
 
-Provider protocol: [Gemini function calling](https://ai.google.dev/gemini-api/docs/function-calling).
+Provider protocols: [Gemini function calling](https://ai.google.dev/gemini-api/docs/function-calling),
+[OpenAI Chat Completions](https://platform.openai.com/docs/api-reference/chat/create).
 
 ```sh
 make test-ai-tools
 ```
 
-The mock tests exercise actual UDP dispatch, Gemini calls, function IDs and
-thought signatures, multiple calls, invalid arguments, disabled and privileged
-tools, call budget, upstream failure and ordinary/manual fallback. Real Gemini
-automatic tool calling was verified on Jakku with weather 0.2.0 in dev3.
-The dev3a refactor is covered by local mock regressions; repeat the live
-integration and UNIX/serial tests on the target system.
+The mock tests exercise actual UDP dispatch, both providers, function IDs,
+Gemini thought signatures, duplicate and malformed Chat Completions calls,
+multiple calls, invalid arguments, disabled and privileged tools, call budget,
+upstream failure and ordinary/manual fallback. No API key or paid quota is
+needed for these tests. Real Gemini automatic tool calling was verified on
+Jakku with weather 0.2.0 in dev3. Dev4 is mock-tested; live OpenAI-compatible
+provider support and UNIX/serial tests still need target-system verification.
 
 ## Roadmap
 
 1. Native module foundation and weather direct commands: tested on Jakku.
 2. Gemini automatic tool calling: verified on Jakku in dev3.
 3. DaemonContext and worker-flow ownership cleanup: dev3a.
-4. OpenAI-compatible tool adapter using the same registry.
+4. OpenAI-compatible tool adapter using the same registry: dev4, mock-tested.
 5. Return to LDAP authentication and validate the optional worker, group
    membership and privilege transition before official 0.5.0.
 6. Maps, recipes, plugin-specific configuration and other independent modules.

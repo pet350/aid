@@ -16,7 +16,8 @@ log_file=/run/aid/aid.log
 # ---------------- NATIVE PLUGINS ----------------
 # Trusted administrator-installed shared libraries; opt-in startup scan.
 plugins_enabled=false
-# Automatic nonprivileged AI tool calls (Gemini); opt in separately.
+# Automatic nonprivileged AI tool calls (Gemini / OpenAI-compatible).
+# Opt in separately; the chosen model must support function calling.
 ai_tools_enabled=false
 # plugin_directory=/usr/local/lib/aid/plugins
 

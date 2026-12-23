@@ -164,10 +164,12 @@ def daemon(mock_port, weather_port, enabled=True, provider="gemini"):
             [str(DAEMON.with_name("aid-keygen")), "--enable-password", "test-password"],
             universal_newlines=True).strip()
         config = root / "aid.conf"
+        provider_path = "v1beta" if provider.lower() == "gemini" else "v1"
         config.write_text(f"""foreground=true
 provider={provider}
 model=test
-provider_base_url=http://127.0.0.1:{mock_port}/v1beta
+provider_base_url=http://127.0.0.1:{mock_port}/{provider_path}
+provider_endpoint=chat/completions
 api_key=not-a-real-key
 enable_password_hash={password_hash}
 ai_retry_enabled=false

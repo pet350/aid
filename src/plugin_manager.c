@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 
 #ifdef WITH_PLUGINS
@@ -376,7 +377,9 @@ char *aid_plugins_manage(DaemonContext *dc, AidSession *session, const char *com
         append_line(output, &used, "Native plugins: %s (ABI %u)\nLoaded: %zu/%u\n",
                     support, AID_PLUGIN_ABI_VERSION, dc->plugins.count, AID_MAX_PLUGINS);
         append_line(output, &used, "AI tool dispatch: %s\n",
-                    dc->plugins.ai_tools_enabled ? "enabled (Gemini)" : "disabled");
+                    dc->plugins.ai_tools_enabled && dc->plugins.enabled ?
+                    (!strcasecmp(dc->provider.provider, "gemini") ?
+                     "enabled (Gemini)" : "enabled (OpenAI-compatible)") : "disabled");
         for (size_t index = 0; index < dc->plugins.count; ++index) {
             const AidPlugin *plugin = &dc->plugins.entries[index];
             append_line(output, &used, "  %-20s %-12s %-8s active=%zu\n",

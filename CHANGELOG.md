@@ -1,3 +1,17 @@
+## 0.4.9-plugin-dev4 (development checkpoint)
+
+- Add OpenAI-compatible Chat Completions automatic tool adapter, using the
+  same validated registry, session worker and admission control as Gemini.
+- Replay assistant tool calls and matching tool_call_id responses; reject
+  duplicate IDs and malformed or oversized batches before executing tools.
+- Keep four-call budget, opt-in configuration, nonprivileged tools and
+  runtime disable checks; require a tool-capable model/endpoint.
+- Bound OpenAI-compatible HTTP requests and responses to 1 MiB, reject
+  partial transfers, and exclude intermediate tool turns from session history.
+- Add offline Chat Completions regression tests alongside Gemini tests.
+  No new build dependencies or plugin ABI changes; reuse weather 0.2.0.
+- Live OpenAI-compatible deployment and LDAP authentication remain pending.
+
 ## 0.4.9-plugin-dev3a (maintenance checkpoint)
 
 - Group the session and listener arrays, counters, and registry locks into

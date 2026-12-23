@@ -13,6 +13,7 @@
 
 #include "ai_provider.h"
 #include "openai.h"
+#include "openai_tools.h"
 #include "gemini.h"
 #include "gemini_tools.h"
 #include "auto_chunk.h"
@@ -23,7 +24,7 @@ static char *extract_openai(struct json_object *response_json) {
     struct json_object *current_object=NULL;
     struct json_object *message_object=NULL;
 
-    if (!json_object_object_get_ex(response_json, "choices", &choices_array) || json_object_array_length(choices_array)<1) {
+    if (!json_object_object_get_ex(response_json, "choices", &choices_array) || !json_object_is_type(choices_array, json_type_array) || json_object_array_length(choices_array)<1) {
         return NULL;
     }
 
@@ -32,7 +33,11 @@ static char *extract_openai(struct json_object *response_json) {
         return NULL;
     }
 
-    return strdup(json_object_get_string(current_object));
+    if (!json_object_is_type(current_object, json_type_string))
+        return NULL;
+    const char *text = json_object_get_string(current_object);
+    return text && *text && strlen(text) == (size_t)json_object_get_string_len(current_object)
+        ? strdup(text) : NULL;
 }
 
 static char *extract_gemini(struct json_object *response_json) {
@@ -96,11 +101,13 @@ char *provider_request_once(DaemonContext *daemon_context, const char *prompt) {
 static char *provider_request_for_session(DaemonContext *dc, AidSession *session,
                                           const char *prompt)
 {
-    if (session && !strcasecmp(dc->provider.provider, "gemini")) {
+    if (session) {
         AidToolContext tools;
         aid_tools_init(&tools, session);
         if (tools.count) {
-            char *response = aid_gemini_tools_send(dc, &tools, prompt);
+            char *response = !strcasecmp(dc->provider.provider, "gemini")
+                ? aid_gemini_tools_send(dc, &tools, prompt)
+                : aid_openai_tools_send(dc, &tools, prompt);
             aid_tools_free(&tools);
             return response;
         }
