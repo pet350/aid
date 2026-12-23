@@ -1,3 +1,16 @@
+## 0.4.9-plugin-dev2 (development checkpoint)
+
+- Add optional weather.so 0.1.0 using ABI 1, Open-Meteo and existing libraries.
+- Register /weather with automatic help, city/region, ZIP and coordinate
+  lookup, configurable units and 1-7 day forecasts.
+- Bound HTTP time, JSON depth, response bodies and output; handle ambiguity,
+  missing fields and upstream errors. No API key for non-commercial free
+  service use and no AI provider calls.
+- Add independent weather build/install/test targets and mock HTTP tests,
+  including actual daemon UDP dispatch.
+- Keep core dependency set and ABI unchanged. AI automatic tool dispatch
+  and LDAP authentication remain future work.
+
 ## 0.4.9-plugin-dev1 (development checkpoint)
 
 - Add optional native plugin registry and versioned ABI SDK.

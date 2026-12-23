@@ -22,7 +22,7 @@
 #include "logging.h"
 #include "plugin_manager.h"
 
-const char *const AID_VERSION = "0.4.9-plugin-dev1";
+const char *const AID_VERSION = "0.4.9-plugin-dev2";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)

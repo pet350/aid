@@ -1,4 +1,4 @@
-# AID 0.4.9-plugin-dev1
+# AID 0.4.9-plugin-dev2
 
 Development checkpoint derived from the 0.4.9 runtime-logging source archive.
 The official 0.5.0 release remains reserved for completed LDAP authentication.
@@ -24,7 +24,8 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The sample .so is NOT installed by ordinary make install.
+build and install. The example and weather .so files are NOT installed by ordinary make install. See
+[weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
 Back up a locally customized service before running make install (which
@@ -216,6 +217,7 @@ establish that it caused every historical OOM event on Jakku.
 ```sh
 make test-chunk
 make test-plugins
+make test-weather
 make test
 ```
 
@@ -248,12 +250,22 @@ Verified locally:
 ## Roadmap
 
 1. Validate this native module foundation on OpenSUSE and Jakku.
-2. Introduce weather.so as the first functional optional extension; direct
-   command, geocoding and forecast provider with bounded networking.
+2. Weather.so direct commands and bounded geocoding/forecast networking are
+   implemented in plugin-dev2. Validate with live Open-Meteo on the VM.
 3. Provider-agnostic AI tool dispatch; advertise only enabled, authorized
    AI-callable operations, validate inputs, cap calls and return tool results.
 4. Maps, recipes and other independent modules.
 5. Complete LDAP authentication before identifying a build as official 0.5.0.
 
-The weather service, AI-initiated plugin calls, live unloading, full rolling
-history redesign and LDAP authentication are not implemented in this build.
+AI-initiated plugin calls, live unloading, full rolling history redesign and
+LDAP authentication are not implemented in this build.
+
+## Weather module (dev2)
+
+Build explicitly with `make plugin-weather`, then install with
+`make PREFIX=/usr install-weather-plugin` while AID is stopped. With an
+existing ABI 1 daemon, no daemon rebuild is necessary. The weather module
+adds no core dependency. It passed the mock HTTP/ABI and real daemon UDP
+regressions; live Open-Meteo HTTPS testing remains to be performed on the VM.
+See [the weather module README](plugins/weather/README.md) for commands,
+limits, debugging and upstream service terms.

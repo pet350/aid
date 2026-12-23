@@ -26,11 +26,24 @@ $(KEYGEN): src/keygen.o src/crypto.o
 	$(CC) $(CFLAGS) -o $@ src/keygen.o src/crypto.o $(LDLIBS)
 $(CRYPT): src/crypt_tool.o src/crypto.o
 	$(CC) $(CFLAGS) -o $@ src/crypt_tool.o src/crypto.o $(LDLIBS)
-.PHONY: all clean test install plugins install-example-plugin test-plugins test-chunk
-plugins: plugins/example/example.so
+.PHONY: all clean test install plugins plugin-weather install-example-plugin install-weather-plugin test-plugins test-chunk test-weather
+WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
+WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
+WEATHER_PKGS = libcurl json-c
+plugins: plugins/example/example.so plugin-weather
+plugin-weather: plugins/weather/weather.so
+plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
+install-weather-plugin: plugin-weather
+	install -Dm755 plugins/weather/weather.so $(DESTDIR)$(PLUGIN_DIR)/weather.so
+
+test-weather: plugin-weather
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -DAID_WEATHER_TEST -o tests/build/weather-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
+	python3 tests/test_weather.py tests/build/weather-test.so plugins/weather/weather.so $(WEATHER_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
-install-example-plugin: plugins
+install-example-plugin: plugins/example/example.so
 	install -Dm755 plugins/example/example.so $(DESTDIR)$(PLUGIN_DIR)/example.so
 
 test-chunk: src/auto_chunk.o
@@ -39,14 +52,16 @@ test-chunk: src/auto_chunk.o
 	rm -f /tmp/aid-test-chunk /tmp/aid-test-chunk.d
 
 ifeq ($(WITH_PLUGINS),1)
-test-plugins: $(TARGET) $(KEYGEN) plugins
+WEATHER_DAEMON = ./$(TARGET)
+test-weather: $(TARGET)
+test-plugins: $(TARGET) $(KEYGEN) plugins/example/example.so
 	mkdir -p tests/build
 	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -o tests/build/fixture.so tests/plugin_fixture.c
 	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_ABI=999 -o tests/build/bad-abi.so tests/plugin_fixture.c
 	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_COMMAND='"/help"' -o tests/build/collision.so tests/plugin_fixture.c
 	$(CC) $(CFLAGS) -Isrc -o tests/build/encrypted-client tests/test_encrypted_udp.c src/crypto.o $(LDLIBS)
 	python3 tests/test_plugins.py ./$(TARGET) tests/build plugins/example/example.so tests/build/encrypted-client
-test: test-plugins
+test: test-plugins test-weather
 endif
 
 test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
@@ -59,7 +74,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 
 clean:
 	rm -rf tests/build
-	rm -f plugins/example/example.so plugins/example/example.d
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so
 	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o src/crypt_tool.d $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid
