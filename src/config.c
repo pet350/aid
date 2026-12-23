@@ -16,31 +16,31 @@
 #include "crypto.h"
 #include "logging.h"
 
-static char *trim(char *s)
+static char *trim(char *text)
 {
-    while (*s && isspace((unsigned char)*s)) s++;
-    char *e = s + strlen(s);
-    while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
-    return s;
+    while (*text && isspace((unsigned char)*text)) text++;
+    char *end_of_text = text + strlen(text);
+    while (end_of_text > text && isspace((unsigned char)end_of_text[-1])) *--end_of_text = 0;
+    return text;
 }
 
-static gboolean boolean_value(const char *v)
+static gboolean boolean_value(const char *value)
 {
-    return !strcasecmp(v,"1") || !strcasecmp(v,"yes") ||
-           !strcasecmp(v,"true") || !strcasecmp(v,"on");
+    return !strcasecmp(value,"1") || !strcasecmp(value,"yes") ||
+           !strcasecmp(value,"true") || !strcasecmp(value,"on");
 }
 
-static gchar parity_value(const char *v)
+static gchar parity_value(const char *value)
 {
-    if (!strcasecmp(v,"even")) return 'E';
-    if (!strcasecmp(v,"odd")) return 'O';
+    if (!strcasecmp(value,"even")) return 'E';
+    if (!strcasecmp(value,"odd")) return 'O';
     return 'N';
 }
 
-static void set_string(gchar **dst, const char *v)
+static void set_string(gchar **destination, const char *value)
 {
-    free(*dst);
-    *dst = strdup(v);
+    free(*destination);
+    *destination = strdup(value);
 }
 
 static gboolean valid_listener_name(const char *name)
@@ -112,33 +112,33 @@ static int config_listener_value(DaemonContext *daemon_context, AidListener *lis
     return 0;
 }
 
-int aid_config_load(DaemonContext *d, const char *path)
+int aid_config_load(DaemonContext *dc, const char *path)
 {
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        daemon_context_error(d,"cannot open config %s: %s",path,strerror(errno));
+    FILE *config_file = fopen(path, "r");
+    if (!config_file) {
+        daemon_context_error(dc,"cannot open config %s: %s",path,strerror(errno));
         return -1;
     }
 
-    set_string(&d->files.config_file,path);
+    set_string(&dc->files.config_file,path);
     char line[8192];
-    int lineno=0;
+    int line_number=0;
     AidListener *current_listener = NULL;
 
-    while (fgets(line,sizeof(line),f)) {
-        lineno++;
-        char *p=trim(line);
-        if (!*p || *p=='#' || *p==';') continue;
+    while (fgets(line,sizeof(line),config_file)) {
+        line_number++;
+        char *line_text=trim(line);
+        if (!*line_text || *line_text=='#' || *line_text==';') continue;
 
-        if (*p == '[') {
-            char *close_bracket = strchr(p, ']');
+        if (*line_text == '[') {
+            char *close_bracket = strchr(line_text, ']');
             if (!close_bracket) {
-                AID_WARN(d, "CONFIG", "config:%d: malformed section header", lineno);
+                AID_WARN(dc, "CONFIG", "config:%d: malformed section header", line_number);
                 current_listener = NULL;
                 continue;
             }
             *close_bracket = '\0';
-            char *section = trim(p + 1);
+            char *section = trim(line_text + 1);
             current_listener = NULL;
             const char *listener_name = NULL;
             if (!strncasecmp(section, "listener:", 9)) listener_name = trim(section + 9);
@@ -146,151 +146,158 @@ int aid_config_load(DaemonContext *d, const char *path)
             else if (!strncasecmp(section, "listener.", 9)) listener_name = trim(section + 9);
             if (listener_name && *listener_name) {
                 if (!valid_listener_name(listener_name)) {
-                    daemon_context_error(d, "config:%d: invalid listener name '%s' (use lowercase letters, digits, and hyphens; max 64 characters)", lineno, listener_name);
-                    fclose(f);
+                    daemon_context_error(dc, "config:%d: invalid listener name '%s' (use lowercase letters, digits, and hyphens; max 64 characters)", line_number, listener_name);
+                    fclose(config_file);
                     return -1;
                 }
-                current_listener = config_listener(d, listener_name);
+                current_listener = config_listener(dc, listener_name);
                 if (!current_listener) {
-                    daemon_context_error(d, "config:%d: too many listeners or allocation failure", lineno);
-                    fclose(f);
+                    daemon_context_error(dc, "config:%d: too many listeners or allocation failure", line_number);
+                    fclose(config_file);
                     return -1;
                 }
             } else if (strcasecmp(section, "global") && *section) {
-                AID_DEBUG(d, "CONFIG", "config:%d: ignoring unknown section [%s]", lineno, section);
+                AID_DEBUG(dc, "CONFIG", "config:%d: ignoring unknown section [%s]", line_number, section);
             }
             continue;
         }
 
-        char *eq=strchr(p,'=');
-        if (!eq) { AID_WARN(d,"CONFIG","config:%d: ignoring malformed line",lineno); continue; }
-        *eq=0;
-        char *k=trim(p), *v=trim(eq+1);
-
+        char *equals_sign = strchr(line_text, '=');
+        if (!equals_sign) {
+            AID_WARN(dc, "CONFIG", "config:%d: ignoring malformed line", line_number);
+            continue;
+        }
+        *equals_sign = '\0';
+        char *config_key = trim(line_text);
+        char *config_value = trim(equals_sign + 1);
         if (current_listener) {
-            if (config_listener_value(d, current_listener, k, v) != 0) { fclose(f); return -1; }
+            if (config_listener_value(dc, current_listener, config_key, config_value) != 0) { fclose(config_file); return -1; }
             continue;
         }
 
-        if (!strcasecmp(k,"foreground")) d->runtime.foreground=boolean_value(v);
-        else if (!strcasecmp(k,"verbose")) d->runtime.verbose=boolean_value(v);
-        else if (!strcasecmp(k,"debug")) d->runtime.debug=boolean_value(v);
-        else if (!strcasecmp(k,"max_sessions")) d->runtime.max_sessions=atoi(v);
-        else if (!strcasecmp(k,"max_ai_workers")) { d->runtime.max_ai_workers=atoi(v); d->runtime.max_ai_workers_explicit=TRUE; }
-        else if (!strcasecmp(k,"max_queued_requests")) d->runtime.max_queued_requests=atoi(v);
-        else if (!strcasecmp(k,"max_listeners")) d->runtime.max_listeners=atoi(v);
-        else if (!strcasecmp(k,"session_history_max")) d->runtime.session_history_max=(size_t)strtoull(v,NULL,10);
-        else if (!strcasecmp(k,"pid_file")) set_string(&d->files.pid_file,v);
-        else if (!strcasecmp(k,"log_file")) set_string(&d->files.log_file,v);
-        else if (!strcasecmp(k,"io_type")) {
-            if (!strcasecmp(v,"unix")) d->io.type=AID_IO_UNIX;
-            else if (!strcasecmp(v,"serial")) d->io.type=AID_IO_SERIAL;
-            else if (!strcasecmp(v,"udp")) d->io.type=AID_IO_UDP;
-            else { daemon_context_error(d,"unknown io_type '%s'",v); fclose(f); return -1; }
+        if (!strcasecmp(config_key,"foreground")) dc->runtime.foreground=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"verbose")) dc->runtime.verbose=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"debug")) dc->runtime.debug=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"plugins_enabled")) dc->plugins.enabled=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"plugin_directory")) set_string(&dc->plugins.directory,config_value);
+        else if (!strcasecmp(config_key,"max_sessions")) dc->runtime.max_sessions=atoi(config_value);
+        else if (!strcasecmp(config_key,"max_ai_workers")) { dc->runtime.max_ai_workers=atoi(config_value); dc->runtime.max_ai_workers_explicit=TRUE; }
+        else if (!strcasecmp(config_key,"max_queued_requests")) dc->runtime.max_queued_requests=atoi(config_value);
+        else if (!strcasecmp(config_key,"max_listeners")) dc->runtime.max_listeners=atoi(config_value);
+        else if (!strcasecmp(config_key,"session_history_max")) dc->runtime.session_history_max=(size_t)strtoull(config_value,NULL,10);
+        else if (!strcasecmp(config_key,"pid_file")) set_string(&dc->files.pid_file,config_value);
+        else if (!strcasecmp(config_key,"log_file")) set_string(&dc->files.log_file,config_value);
+        else if (!strcasecmp(config_key,"io_type")) {
+            if (!strcasecmp(config_value,"unix")) dc->io.type=AID_IO_UNIX;
+            else if (!strcasecmp(config_value,"serial")) dc->io.type=AID_IO_SERIAL;
+            else if (!strcasecmp(config_value,"udp")) dc->io.type=AID_IO_UDP;
+            else { daemon_context_error(dc,"unknown io_type '%s'",config_value); fclose(config_file); return -1; }
         }
-        else if (!strcasecmp(k,"unix_socket")) set_string(&d->io.unix_path,v);
-        else if (!strcasecmp(k,"udp_bind_address")) set_string(&d->io.bind_address,v);
-        else if (!strcasecmp(k,"udp_port")) d->io.udp_port=atoi(v);
-        else if (!strcasecmp(k,"serial_device")) set_string(&d->io.serial_device,v);
-        else if (!strcasecmp(k,"serial_baud")) d->io.baud=atoi(v);
-        else if (!strcasecmp(k,"serial_data_bits")) d->io.data_bits=atoi(v);
-        else if (!strcasecmp(k,"serial_stop_bits")) d->io.stop_bits=atoi(v);
-        else if (!strcasecmp(k,"serial_parity")) d->io.parity=parity_value(v);
-        else if (!strcasecmp(k,"serial_terminator")) set_string(&d->io.terminator,v);
-        else if (!strcasecmp(k,"serial_response_terminator") || !strcasecmp(k,"response_terminator")) set_string(&d->io.response_terminator,v);
-        else if (!strcasecmp(k,"provider")) set_string(&d->provider.provider,v);
-        else if (!strcasecmp(k,"model")) set_string(&d->provider.model,v);
-        else if (!strcasecmp(k,"provider_base_url")) set_string(&d->provider.base_url,v);
-        else if (!strcasecmp(k,"provider_endpoint")) set_string(&d->provider.endpoint,v);
-        else if (!strcasecmp(k,"provider_auth_header")) set_string(&d->provider.auth_header,v);
-        else if (!strcasecmp(k,"provider_auth_scheme")) set_string(&d->provider.auth_scheme,v);
-        else if (!strcasecmp(k,"provider_query_key")) set_string(&d->provider.query_key_name,v);
-        else if (!strcasecmp(k,"provider_api_key_in_query")) d->provider.api_key_in_query=boolean_value(v);
-        else if (!strcasecmp(k,"master_key")) set_string(&d->security.master_key,v);
-        else if (!strcasecmp(k,"enable_password_hash")) set_string(&d->security.enable_password_hash,v);
-        else if (!strcasecmp(k,"api_key")) set_string(&d->provider.api_key,v);
-        else if (!strcasecmp(k,"api_key_encrypted")) set_string(&d->security.encrypted_api_key,v);
-        else if (!strcasecmp(k,"encryption_enabled")) d->security.enabled=boolean_value(v);
-        else if (!strcasecmp(k,"auto_chunk_enabled")) d->chunk.enabled=boolean_value(v);
-        else if (!strcasecmp(k,"auto_chunk_max")) d->chunk.max_chunk=(size_t)strtoull(v,NULL,10);
-        else if (!strcasecmp(k,"auto_chunk_overlap")) d->chunk.overlap=(size_t)strtoull(v,NULL,10);
-        else if (!strcasecmp(k,"ai_retry_enabled")) d->retry.enabled=boolean_value(v);
-        else if (!strcasecmp(k,"ai_retry_max_retries")) d->retry.max_retries=atoi(v);
-        else if (!strcasecmp(k,"ai_retry_delay_sec")) d->retry.delay_sec=atoi(v);
-        else AID_DEBUG(d,"CONFIG","config:%d: unknown key '%s'",lineno,k);
+        else if (!strcasecmp(config_key,"unix_socket")) set_string(&dc->io.unix_path,config_value);
+        else if (!strcasecmp(config_key,"udp_bind_address")) set_string(&dc->io.bind_address,config_value);
+        else if (!strcasecmp(config_key,"udp_port")) dc->io.udp_port=atoi(config_value);
+        else if (!strcasecmp(config_key,"serial_device")) set_string(&dc->io.serial_device,config_value);
+        else if (!strcasecmp(config_key,"serial_baud")) dc->io.baud=atoi(config_value);
+        else if (!strcasecmp(config_key,"serial_data_bits")) dc->io.data_bits=atoi(config_value);
+        else if (!strcasecmp(config_key,"serial_stop_bits")) dc->io.stop_bits=atoi(config_value);
+        else if (!strcasecmp(config_key,"serial_parity")) dc->io.parity=parity_value(config_value);
+        else if (!strcasecmp(config_key,"serial_terminator")) set_string(&dc->io.terminator,config_value);
+        else if (!strcasecmp(config_key,"serial_response_terminator") || !strcasecmp(config_key,"response_terminator")) set_string(&dc->io.response_terminator,config_value);
+        else if (!strcasecmp(config_key,"provider")) set_string(&dc->provider.provider,config_value);
+        else if (!strcasecmp(config_key,"model")) set_string(&dc->provider.model,config_value);
+        else if (!strcasecmp(config_key,"provider_base_url")) set_string(&dc->provider.base_url,config_value);
+        else if (!strcasecmp(config_key,"provider_endpoint")) set_string(&dc->provider.endpoint,config_value);
+        else if (!strcasecmp(config_key,"provider_auth_header")) set_string(&dc->provider.auth_header,config_value);
+        else if (!strcasecmp(config_key,"provider_auth_scheme")) set_string(&dc->provider.auth_scheme,config_value);
+        else if (!strcasecmp(config_key,"provider_query_key")) set_string(&dc->provider.query_key_name,config_value);
+        else if (!strcasecmp(config_key,"provider_api_key_in_query")) dc->provider.api_key_in_query=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"master_key")) set_string(&dc->security.master_key,config_value);
+        else if (!strcasecmp(config_key,"enable_password_hash")) set_string(&dc->security.enable_password_hash,config_value);
+        else if (!strcasecmp(config_key,"api_key")) set_string(&dc->provider.api_key,config_value);
+        else if (!strcasecmp(config_key,"api_key_encrypted")) set_string(&dc->security.encrypted_api_key,config_value);
+        else if (!strcasecmp(config_key,"encryption_enabled")) dc->security.enabled=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"auto_chunk_enabled")) dc->chunk.enabled=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"auto_chunk_max")) dc->chunk.max_chunk=(size_t)strtoull(config_value,NULL,10);
+        else if (!strcasecmp(config_key,"auto_chunk_overlap")) dc->chunk.overlap=(size_t)strtoull(config_value,NULL,10);
+        else if (!strcasecmp(config_key,"ai_retry_enabled")) dc->retry.enabled=boolean_value(config_value);
+        else if (!strcasecmp(config_key,"ai_retry_max_retries")) dc->retry.max_retries=atoi(config_value);
+        else if (!strcasecmp(config_key,"ai_retry_delay_sec")) dc->retry.delay_sec=atoi(config_value);
+        else AID_DEBUG(dc,"CONFIG","config:%d: unknown key '%s'",line_number,config_key);
     }
 
-    fclose(f);
+    fclose(config_file);
     return 0;
 }
 
-int aid_config_finalize(DaemonContext *d)
+int aid_config_finalize(DaemonContext *dc)
 {
-    if (d->runtime.max_sessions < 1 || d->runtime.max_sessions > AID_MAX_SESSIONS) {
-        daemon_context_error(d, "max_sessions must be between 1 and %d", AID_MAX_SESSIONS);
+    if (dc->runtime.max_sessions < 1 || dc->runtime.max_sessions > AID_MAX_SESSIONS) {
+        daemon_context_error(dc, "max_sessions must be between 1 and %d", AID_MAX_SESSIONS);
         return -1;
     }
-    if (d->runtime.max_ai_workers > d->runtime.max_sessions && !d->runtime.max_ai_workers_explicit)
-        d->runtime.max_ai_workers = d->runtime.max_sessions;
-    if (d->runtime.max_ai_workers < 1 || d->runtime.max_ai_workers > d->runtime.max_sessions) {
-        daemon_context_error(d, "max_ai_workers must be between 1 and max_sessions (%d)", d->runtime.max_sessions);
+    if (dc->runtime.max_ai_workers > dc->runtime.max_sessions && !dc->runtime.max_ai_workers_explicit)
+        dc->runtime.max_ai_workers = dc->runtime.max_sessions;
+    if (dc->runtime.max_ai_workers < 1 || dc->runtime.max_ai_workers > dc->runtime.max_sessions) {
+        daemon_context_error(dc, "max_ai_workers must be between 1 and max_sessions (%d)", dc->runtime.max_sessions);
         return -1;
     }
-    if (d->runtime.max_queued_requests < 1 || d->runtime.max_queued_requests > 1024) {
-        daemon_context_error(d, "max_queued_requests must be between 1 and 1024");
+    if (dc->runtime.max_queued_requests < 1 || dc->runtime.max_queued_requests > 1024) {
+        daemon_context_error(dc, "max_queued_requests must be between 1 and 1024");
         return -1;
     }
-    if (d->runtime.max_listeners < 1 || d->runtime.max_listeners > AID_MAX_LISTENERS) {
-        daemon_context_error(d, "max_listeners must be between 1 and %d", AID_MAX_LISTENERS);
+    if (dc->runtime.max_listeners < 1 || dc->runtime.max_listeners > AID_MAX_LISTENERS) {
+        daemon_context_error(dc, "max_listeners must be between 1 and %d", AID_MAX_LISTENERS);
         return -1;
     }
-    if (d->listener_count > d->runtime.max_listeners) {
-        daemon_context_error(d, "configured listeners (%d) exceeds max_listeners (%d)",
-                             d->listener_count, d->runtime.max_listeners);
+    if (dc->listener_count > dc->runtime.max_listeners) {
+        daemon_context_error(dc, "configured listeners (%d) exceeds max_listeners (%d)",
+                             dc->listener_count, dc->runtime.max_listeners);
         return -1;
     }
     const char *api_key_env=getenv("AID_API_KEY");
-    if (api_key_env && *api_key_env) set_string(&d->provider.api_key,api_key_env);
+    if (api_key_env && *api_key_env) set_string(&dc->provider.api_key,api_key_env);
 
     const char *encrypted_env=getenv("AID_API_KEY_ENCRYPTED");
-    if (encrypted_env && *encrypted_env) set_string(&d->security.encrypted_api_key,encrypted_env);
+    if (encrypted_env && *encrypted_env) set_string(&dc->security.encrypted_api_key,encrypted_env);
 
-    if (d->security.encrypted_api_key && *d->security.encrypted_api_key) {
-        char *plain=aid_hex_to_decrypt(d->security.encrypted_api_key,d->security.master_key ? d->security.master_key : "");
-        if (!plain) {
-            daemon_context_error(d,"could not decrypt api_key_encrypted");
+    if (dc->security.encrypted_api_key && *dc->security.encrypted_api_key) {
+        char *plaintext_key=aid_hex_to_decrypt(dc->security.encrypted_api_key,dc->security.master_key ? dc->security.master_key : "");
+        if (!plaintext_key) {
+            daemon_context_error(dc,"could not decrypt api_key_encrypted");
             return -1;
         }
-        free(d->provider.api_key);
-        d->provider.api_key=plain;
+        free(dc->provider.api_key);
+        dc->provider.api_key=plaintext_key;
     }
     return 0;
 }
 
-void aid_config_dump(const DaemonContext *d)
+void aid_config_dump(const DaemonContext *dc)
 {
-    const char *io = d->io.type==AID_IO_UNIX ? "unix" : d->io.type==AID_IO_SERIAL ? "serial" : "udp";
-    printf("runtime.foreground=%s\n",d->runtime.foreground?"true":"false");
-    printf("runtime.verbose=%s\n",d->runtime.verbose?"true":"false");
-    printf("runtime.debug=%s\n",d->runtime.debug?"true":"false");
-    printf("runtime.max_sessions=%d\n",d->runtime.max_sessions);
-    printf("runtime.max_ai_workers=%d\n",d->runtime.max_ai_workers);
-    printf("runtime.max_queued_requests=%d\n",d->runtime.max_queued_requests);
-    printf("runtime.max_listeners=%d\n",d->runtime.max_listeners);
-    printf("runtime.session_history_max=%zu\n",d->runtime.session_history_max);
+    const char *io = dc->io.type==AID_IO_UNIX ? "unix" : dc->io.type==AID_IO_SERIAL ? "serial" : "udp";
+    printf("plugins.enabled=%s\n", dc->plugins.enabled ? "true" : "false");
+    printf("plugins.directory=%s\n", dc->plugins.directory ? dc->plugins.directory : "");
+    printf("runtime.foreground=%s\n",dc->runtime.foreground?"true":"false");
+    printf("runtime.verbose=%s\n",dc->runtime.verbose?"true":"false");
+    printf("runtime.debug=%s\n",dc->runtime.debug?"true":"false");
+    printf("runtime.max_sessions=%d\n",dc->runtime.max_sessions);
+    printf("runtime.max_ai_workers=%d\n",dc->runtime.max_ai_workers);
+    printf("runtime.max_queued_requests=%d\n",dc->runtime.max_queued_requests);
+    printf("runtime.max_listeners=%d\n",dc->runtime.max_listeners);
+    printf("runtime.session_history_max=%zu\n",dc->runtime.session_history_max);
     printf("io.type=%s\n",io);
-    printf("io.unix_socket=%s\n",d->io.unix_path?d->io.unix_path:"");
-    printf("io.udp_bind=%s\n",d->io.bind_address?d->io.bind_address:"");
-    printf("io.udp_port=%d\n",d->io.udp_port);
-    printf("io.serial_device=%s\n",d->io.serial_device?d->io.serial_device:"");
-    printf("io.serial_baud=%d\n",d->io.baud);
-    printf("io.serial_data_bits=%d\n",d->io.data_bits);
-    printf("io.serial_stop_bits=%d\n",d->io.stop_bits);
-    printf("io.serial_parity=%c\n",d->io.parity);
-    printf("io.encryption=%s\n",d->security.enabled?"enabled":"disabled");
-    printf("listeners.count=%d\n", d->listener_count);
-    for (int listener_index = 0; listener_index < d->listener_count; listener_index++) {
-        const AidListener *listener = &d->listeners[listener_index];
+    printf("io.unix_socket=%s\n",dc->io.unix_path?dc->io.unix_path:"");
+    printf("io.udp_bind=%s\n",dc->io.bind_address?dc->io.bind_address:"");
+    printf("io.udp_port=%d\n",dc->io.udp_port);
+    printf("io.serial_device=%s\n",dc->io.serial_device?dc->io.serial_device:"");
+    printf("io.serial_baud=%d\n",dc->io.baud);
+    printf("io.serial_data_bits=%d\n",dc->io.data_bits);
+    printf("io.serial_stop_bits=%d\n",dc->io.stop_bits);
+    printf("io.serial_parity=%c\n",dc->io.parity);
+    printf("io.encryption=%s\n",dc->security.enabled?"enabled":"disabled");
+    printf("listeners.count=%d\n", dc->listener_count);
+    for (int listener_index = 0; listener_index < dc->listener_count; listener_index++) {
+        const AidListener *listener = &dc->listeners[listener_index];
         const char *listener_type = listener->type == AID_IO_UNIX ? "unix" : listener->type == AID_IO_SERIAL ? "serial" : "udp";
         printf("listener.%s.type=%s\n", listener->name ? listener->name : "", listener_type);
         printf("listener.%s.enabled=%s\n", listener->name ? listener->name : "", listener->enabled ? "true" : "false");
@@ -299,14 +306,14 @@ void aid_config_dump(const DaemonContext *d)
         else if (listener->type == AID_IO_UNIX) printf("listener.%s.endpoint=%s\n", listener->name ? listener->name : "", listener->unix_path ? listener->unix_path : "");
         else printf("listener.%s.endpoint=%s baud=%d\n", listener->name ? listener->name : "", listener->serial_device ? listener->serial_device : "", listener->baud);
     }
-    printf("security.enable_password_configured=%s\n",d->security.enable_password_hash && *d->security.enable_password_hash ? "yes" : "no");
-    printf("provider=%s\n",d->provider.provider?d->provider.provider:"");
-    printf("model=%s\n",d->provider.model?d->provider.model:"");
-    printf("base_url=%s\n",d->provider.base_url?d->provider.base_url:"");
-    printf("chunk.enabled=%s\n",d->chunk.enabled?"true":"false");
-    printf("chunk.max=%zu\n",d->chunk.max_chunk);
-    printf("chunk.overlap=%zu\n",d->chunk.overlap);
-    printf("retry.enabled=%s\n",d->retry.enabled?"true":"false");
-    printf("retry.max=%d\n",d->retry.max_retries);
-    printf("retry.delay=%d\n",d->retry.delay_sec);
+    printf("security.enable_password_configured=%s\n",dc->security.enable_password_hash && *dc->security.enable_password_hash ? "yes" : "no");
+    printf("provider=%s\n",dc->provider.provider?dc->provider.provider:"");
+    printf("model=%s\n",dc->provider.model?dc->provider.model:"");
+    printf("base_url=%s\n",dc->provider.base_url?dc->provider.base_url:"");
+    printf("chunk.enabled=%s\n",dc->chunk.enabled?"true":"false");
+    printf("chunk.max=%zu\n",dc->chunk.max_chunk);
+    printf("chunk.overlap=%zu\n",dc->chunk.overlap);
+    printf("retry.enabled=%s\n",dc->retry.enabled?"true":"false");
+    printf("retry.max=%d\n",dc->retry.max_retries);
+    printf("retry.delay=%d\n",dc->retry.delay_sec);
 }

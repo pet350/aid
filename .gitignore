@@ -1,0 +1,29 @@
+# Native build products
+/aid
+/aid-keygen
+/aid-crypt
+/a.out
+*.o
+*.d
+*.so
+*.a
+/tests/build/
+__pycache__/
+*.pyc
+
+# Local configuration and secrets (keep the example tracked)
+aid.conf
+aid.conf.*
+!config/aid.conf.example
+.env
+.env.*
+*.pem
+*.key
+*.log
+*.pid
+
+# Packaging and editor files
+*.tar.gz
+*.zip
+*~
+*.swp

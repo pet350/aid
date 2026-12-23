@@ -1,20 +1,56 @@
 CC ?= gcc
 PREFIX ?= /usr/local
+WITH_PLUGINS ?= 1
+PLUGIN_DIR ?= $(PREFIX)/lib/aid/plugins
+PLUGIN_CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11 -pthread
 PKGS = libcurl json-c openssl
 CFLAGS += $(shell pkg-config --cflags $(PKGS)) -D_GNU_SOURCE -MMD -MP
 LDLIBS += $(shell pkg-config --libs $(PKGS)) -pthread
-SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c
+ifeq ($(WITH_PLUGINS),1)
+CFLAGS += -DWITH_PLUGINS -DAID_PLUGIN_DIR='"$(PLUGIN_DIR)"'
+LDLIBS += -ldl
+else ifneq ($(WITH_PLUGINS),0)
+$(error WITH_PLUGINS must be 0 or 1)
+endif
+SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c
 OBJ = $(SRC:.c=.o)
 DEP = $(OBJ:.o=.d) src/keygen.d
 TARGET = aid
 KEYGEN = aid-keygen
-all: $(TARGET) $(KEYGEN)
+CRYPT = aid-crypt
+all: $(TARGET) $(KEYGEN) $(CRYPT)
 $(TARGET): $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
 $(KEYGEN): src/keygen.o src/crypto.o
 	$(CC) $(CFLAGS) -o $@ src/keygen.o src/crypto.o $(LDLIBS)
-test: $(TARGET) $(KEYGEN)
+$(CRYPT): src/crypt_tool.o src/crypto.o
+	$(CC) $(CFLAGS) -o $@ src/crypt_tool.o src/crypto.o $(LDLIBS)
+.PHONY: all clean test install plugins install-example-plugin test-plugins test-chunk
+plugins: plugins/example/example.so
+plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
+install-example-plugin: plugins
+	install -Dm755 plugins/example/example.so $(DESTDIR)$(PLUGIN_DIR)/example.so
+
+test-chunk: src/auto_chunk.o
+	$(CC) $(CFLAGS) -Isrc -o /tmp/aid-test-chunk tests/test_auto_chunk.c src/auto_chunk.o
+	timeout 10 /tmp/aid-test-chunk
+	rm -f /tmp/aid-test-chunk /tmp/aid-test-chunk.d
+
+ifeq ($(WITH_PLUGINS),1)
+test-plugins: $(TARGET) $(KEYGEN) plugins
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -o tests/build/fixture.so tests/plugin_fixture.c
+	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_ABI=999 -o tests/build/bad-abi.so tests/plugin_fixture.c
+	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_COMMAND='"/help"' -o tests/build/collision.so tests/plugin_fixture.c
+	$(CC) $(CFLAGS) -Isrc -o tests/build/encrypted-client tests/test_encrypted_udp.c src/crypto.o $(LDLIBS)
+	python3 tests/test_plugins.py ./$(TARGET) tests/build plugins/example/example.so tests/build/encrypted-client
+test: test-plugins
+endif
+
+test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
+	./$(CRYPT) --self-test
 	$(CC) $(CFLAGS) -Isrc -o /tmp/aid-test-transport tests/test_transport.c src/crypto.o $(LDLIBS)
 	/tmp/aid-test-transport
 	$(CC) $(CFLAGS) -Isrc -o /tmp/aid-test-encrypted-udp tests/test_encrypted_udp.c src/crypto.o $(LDLIBS)
@@ -22,11 +58,18 @@ test: $(TARGET) $(KEYGEN)
 	rm -f /tmp/aid-test-transport /tmp/aid-test-transport.d /tmp/aid-test-encrypted-udp /tmp/aid-test-encrypted-udp.d
 
 clean:
-	rm -f $(OBJ) $(DEP) src/keygen.o $(TARGET) $(KEYGEN)
-install: $(TARGET) $(KEYGEN)
+	rm -rf tests/build
+	rm -f plugins/example/example.so plugins/example/example.d
+	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o src/crypt_tool.d $(TARGET) $(KEYGEN) $(CRYPT)
+install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid
 	install -Dm755 $(KEYGEN) $(DESTDIR)$(PREFIX)/bin/aid-keygen
+	install -Dm755 $(CRYPT) $(DESTDIR)$(PREFIX)/bin/aid-crypt
 	install -Dm644 config/aid.conf.example $(DESTDIR)$(PREFIX)/share/aid/aid.conf.example
-	install -Dm644 systemd/aid.service $(DESTDIR)$(PREFIX)/lib/systemd/system/aid.service
+	@if [ -f systemd/aid.service ]; then install -Dm644 systemd/aid.service $(DESTDIR)$(PREFIX)/lib/systemd/system/aid.service; fi
+ifeq ($(WITH_PLUGINS),1)
+	install -d -m755 $(DESTDIR)$(PLUGIN_DIR)
+	install -Dm644 include/aid_plugin.h $(DESTDIR)$(PREFIX)/include/aid_plugin.h
+endif
 
 -include $(DEP)

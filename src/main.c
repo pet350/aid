@@ -20,8 +20,9 @@
 #include "io.h"
 #include "session_manager.h"
 #include "logging.h"
+#include "plugin_manager.h"
 
-const char *AID_VERSION = "0.4.6";
+const char *const AID_VERSION = "0.4.9-plugin-dev1";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -140,6 +141,13 @@ int main(int argc, char **argv)
         return fail(&daemon_context, "I/O open failed");
     }
 
+    if (aid_plugins_start(&daemon_context) < 0) {
+        aid_io_close(&daemon_context);
+        aid_plugins_shutdown(&daemon_context);
+        curl_global_cleanup();
+        return fail(&daemon_context, "plugin startup failed");
+    }
+
     aid_session_manager_start(&daemon_context);
 
     while (daemon_context.runtime.running && !shutdown_requested) {
@@ -164,6 +172,7 @@ int main(int argc, char **argv)
              (unsigned long long)daemon_context.stats.active_sessions);
 
     aid_io_close(&daemon_context);
+    aid_plugins_shutdown(&daemon_context);
     curl_global_cleanup();
     daemon_context_free(&daemon_context);
     return 0;

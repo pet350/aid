@@ -14,6 +14,7 @@
 #include "session_manager.h"
 #include "io.h"
 #include "help.h"
+#include "plugin_manager.h"
 #include <time.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -23,11 +24,11 @@
 #include <string.h>
 
 
-static gboolean set_io(DaemonContext *d, const char *v)
+static gboolean set_io(DaemonContext *daemon_context, const char *io_mode)
 {
-    if (!strcasecmp(v, "unix")) d->io.type = AID_IO_UNIX;
-    else if (!strcasecmp(v, "serial")) d->io.type = AID_IO_SERIAL;
-    else if (!strcasecmp(v, "udp")) d->io.type = AID_IO_UDP;
+    if (!strcasecmp(io_mode, "unix")) daemon_context->io.type = AID_IO_UNIX;
+    else if (!strcasecmp(io_mode, "serial")) daemon_context->io.type = AID_IO_SERIAL;
+    else if (!strcasecmp(io_mode, "udp")) daemon_context->io.type = AID_IO_UDP;
     else return FALSE;
     return TRUE;
 }
@@ -62,6 +63,10 @@ void aid_commands_usage(const char *program)
     printf("      --serial-parity VALUE     none, even, odd\n");
     printf("      --serial-terminator STR   Request terminator\n");
     printf("      --response-terminator STR Response terminator\n");
+    printf("\nPlugins:\n");
+    printf("      --plugins                 Enable startup plugin scan\n");
+    printf("      --no-plugins              Disable startup plugin scan\n");
+    printf("      --plugin-directory PATH   Absolute trusted plugin directory\n");
     printf("\nAI provider:\n");
     printf("      --provider NAME           Provider name\n");
     printf("      --model NAME              Model name\n");
@@ -91,9 +96,9 @@ void aid_commands_version(void)
 int aid_commands_handle_immediate(int argc, char **argv)
 {
     gboolean help=FALSE, version=FALSE;
-    for(int i=1;i<argc;i++){
-        if(!strcmp(argv[i],"--help") || !strcmp(argv[i],"-h")) help=TRUE;
-        if(!strcmp(argv[i],"--version") || !strcmp(argv[i],"-V")) version=TRUE;
+    for(int argument_index=1;argument_index<argc;argument_index++){
+        if(!strcmp(argv[argument_index],"--help") || !strcmp(argv[argument_index],"-h")) help=TRUE;
+        if(!strcmp(argv[argument_index],"--version") || !strcmp(argv[argument_index],"-V")) version=TRUE;
     }
     if(getenv("AID_HELP")) help=TRUE;
     if(getenv("AID_VERSION")) version=TRUE;
@@ -104,20 +109,20 @@ int aid_commands_handle_immediate(int argc, char **argv)
 
 int aid_commands_find_config(int argc, char **argv, gchar **path_out)
 {
-    const char *env = getenv("AID_CONFIG");
-    if (env && *env) {
-        *path_out = strdup(env);
+    const char *config_environment = getenv("AID_CONFIG");
+    if (config_environment && *config_environment) {
+        *path_out = strdup(config_environment);
         return 0;
     }
 
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--config") || !strcmp(argv[i], "-c")) {
-            if (i + 1 >= argc) return -1;
-            *path_out = strdup(argv[i + 1]);
+    for (int argument_index = 1; argument_index < argc; argument_index++) {
+        if (!strcmp(argv[argument_index], "--config") || !strcmp(argv[argument_index], "-c")) {
+            if (argument_index + 1 >= argc) return -1;
+            *path_out = strdup(argv[argument_index + 1]);
             return 0;
         }
-        if (!strncmp(argv[i], "--config=", 9)) {
-            *path_out = strdup(argv[i] + 9);
+        if (!strncmp(argv[argument_index], "--config=", 9)) {
+            *path_out = strdup(argv[argument_index] + 9);
             return 0;
         }
     }
@@ -126,7 +131,7 @@ int aid_commands_find_config(int argc, char **argv, gchar **path_out)
     return 0;
 }
 
-int aid_commands_parse(DaemonContext *d, int argc, char **argv)
+int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
 {
     enum {
         OPT_NO_DEBUG = 1000, OPT_DUMP_CONFIG, OPT_IO,
@@ -136,10 +141,11 @@ int aid_commands_parse(DaemonContext *d, int argc, char **argv)
         OPT_MODEL, OPT_BASE_URL, OPT_ENDPOINT, OPT_ENCRYPT, OPT_NO_ENCRYPT,
         OPT_MASTER_KEY, OPT_MAX_CHUNK, OPT_CHUNK_OVERLAP, OPT_RETRIES,
         OPT_RETRY_DELAY, OPT_MAX_SESSIONS, OPT_SESSION_HISTORY,
-        OPT_MAX_AI_WORKERS, OPT_MAX_QUEUED_REQUESTS, OPT_MAX_LISTENERS, OPT_LISTENER_OVERRIDE
+        OPT_MAX_AI_WORKERS, OPT_MAX_QUEUED_REQUESTS, OPT_MAX_LISTENERS, OPT_LISTENER_OVERRIDE,
+        OPT_PLUGINS, OPT_NO_PLUGINS, OPT_PLUGIN_DIRECTORY
     };
 
-    static const struct option opts[] = {
+    static const struct option long_options[] = {
         {"config", required_argument, 0, 'c'},
         {"foreground", no_argument, 0, 'f'},
         {"verbose", no_argument, 0, 'v'},
@@ -176,86 +182,100 @@ int aid_commands_parse(DaemonContext *d, int argc, char **argv)
         {"max-queued-requests", required_argument, 0, OPT_MAX_QUEUED_REQUESTS},
         {"max-listeners", required_argument, 0, OPT_MAX_LISTENERS},
         {"listener-override", required_argument, 0, OPT_LISTENER_OVERRIDE},
+        {"plugins", no_argument, 0, OPT_PLUGINS},
+        {"no-plugins", no_argument, 0, OPT_NO_PLUGINS},
+        {"plugin-directory", required_argument, 0, OPT_PLUGIN_DIRECTORY},
         {0,0,0,0}
     };
 
     optind = 1;
-    int c;
-    while ((c = getopt_long(argc, argv, "c:fvdhV", opts, NULL)) != -1) {
-        switch (c) {
-        case 'c': free(d->files.config_file); d->files.config_file = strdup(optarg); break;
-        case 'f': d->runtime.foreground = TRUE; break;
-        case 'v': d->runtime.verbose = TRUE; break;
-        case 'd': d->runtime.debug = TRUE; break;
-        case 'h': d->runtime.help_requested = TRUE; d->runtime.running = FALSE; break;
-        case 'V': d->runtime.version_requested = TRUE; d->runtime.running = FALSE; break;
-        case OPT_NO_DEBUG: d->runtime.debug = FALSE; break;
-        case OPT_DUMP_CONFIG: d->runtime.dump_config = TRUE; break;
-        case OPT_IO: if (!set_io(d,optarg)) { daemon_context_error(d,"invalid --io value '%s'",optarg); return -1; } break;
-        case OPT_UNIX_SOCKET: free(d->io.unix_path); d->io.unix_path=strdup(optarg); break;
-        case OPT_UDP_BIND: free(d->io.bind_address); d->io.bind_address=strdup(optarg); break;
-        case OPT_UDP_PORT: d->io.udp_port=atoi(optarg); break;
-        case OPT_SERIAL_DEVICE: free(d->io.serial_device); d->io.serial_device=strdup(optarg); break;
-        case OPT_SERIAL_BAUD: d->io.baud=atoi(optarg); break;
-        case OPT_SERIAL_DATA_BITS: d->io.data_bits=atoi(optarg); break;
-        case OPT_SERIAL_STOP_BITS: d->io.stop_bits=atoi(optarg); break;
-        case OPT_SERIAL_PARITY:
-            if (!strcasecmp(optarg,"none")) d->io.parity='N';
-            else if (!strcasecmp(optarg,"even")) d->io.parity='E';
-            else if (!strcasecmp(optarg,"odd")) d->io.parity='O';
-            else { daemon_context_error(d,"invalid parity '%s'",optarg); return -1; }
+    int option_code;
+    while ((option_code = getopt_long(argc, argv, "c:fvdhV", long_options, NULL)) != -1) {
+        switch (option_code) {
+        case 'c': free(daemon_context->files.config_file); daemon_context->files.config_file = strdup(optarg); break;
+        case 'f': daemon_context->runtime.foreground = TRUE; break;
+        case 'v': daemon_context->runtime.verbose = TRUE; break;
+        case 'd': daemon_context->runtime.debug = TRUE; break;
+        case 'h': daemon_context->runtime.help_requested = TRUE; daemon_context->runtime.running = FALSE; break;
+        case 'V': daemon_context->runtime.version_requested = TRUE; daemon_context->runtime.running = FALSE; break;
+        case OPT_PLUGINS:
+            daemon_context->plugins.enabled = TRUE;
             break;
-        case OPT_SERIAL_TERM: free(d->io.terminator); d->io.terminator=strdup(optarg); break;
-        case OPT_RESPONSE_TERM: free(d->io.response_terminator); d->io.response_terminator=strdup(optarg); break;
-        case OPT_PROVIDER: free(d->provider.provider); d->provider.provider=strdup(optarg); break;
-        case OPT_MODEL: free(d->provider.model); d->provider.model=strdup(optarg); break;
-        case OPT_BASE_URL: free(d->provider.base_url); d->provider.base_url=strdup(optarg); break;
-        case OPT_ENDPOINT: free(d->provider.endpoint); d->provider.endpoint=strdup(optarg); break;
-        case OPT_ENCRYPT: d->security.enabled=TRUE; break;
-        case OPT_NO_ENCRYPT: d->security.enabled=FALSE; break;
-        case OPT_MASTER_KEY: free(d->security.master_key); d->security.master_key=strdup(optarg); break;
-        case OPT_MAX_CHUNK: d->chunk.max_chunk=(size_t)strtoull(optarg,NULL,10); break;
-        case OPT_CHUNK_OVERLAP: d->chunk.overlap=(size_t)strtoull(optarg,NULL,10); break;
-        case OPT_RETRIES: d->retry.max_retries=atoi(optarg); break;
-        case OPT_RETRY_DELAY: d->retry.delay_sec=atoi(optarg); break;
+        case OPT_NO_PLUGINS:
+            daemon_context->plugins.enabled = FALSE;
+            break;
+        case OPT_PLUGIN_DIRECTORY:
+            free(daemon_context->plugins.directory);
+            daemon_context->plugins.directory = strdup(optarg);
+            if (!daemon_context->plugins.directory) return -1;
+            break;
+        case OPT_NO_DEBUG: daemon_context->runtime.debug = FALSE; break;
+        case OPT_DUMP_CONFIG: daemon_context->runtime.dump_config = TRUE; break;
+        case OPT_IO: if (!set_io(daemon_context,optarg)) { daemon_context_error(daemon_context,"invalid --io value '%s'",optarg); return -1; } break;
+        case OPT_UNIX_SOCKET: free(daemon_context->io.unix_path); daemon_context->io.unix_path=strdup(optarg); break;
+        case OPT_UDP_BIND: free(daemon_context->io.bind_address); daemon_context->io.bind_address=strdup(optarg); break;
+        case OPT_UDP_PORT: daemon_context->io.udp_port=atoi(optarg); break;
+        case OPT_SERIAL_DEVICE: free(daemon_context->io.serial_device); daemon_context->io.serial_device=strdup(optarg); break;
+        case OPT_SERIAL_BAUD: daemon_context->io.baud=atoi(optarg); break;
+        case OPT_SERIAL_DATA_BITS: daemon_context->io.data_bits=atoi(optarg); break;
+        case OPT_SERIAL_STOP_BITS: daemon_context->io.stop_bits=atoi(optarg); break;
+        case OPT_SERIAL_PARITY:
+            if (!strcasecmp(optarg,"none")) daemon_context->io.parity='N';
+            else if (!strcasecmp(optarg,"even")) daemon_context->io.parity='E';
+            else if (!strcasecmp(optarg,"odd")) daemon_context->io.parity='O';
+            else { daemon_context_error(daemon_context,"invalid parity '%s'",optarg); return -1; }
+            break;
+        case OPT_SERIAL_TERM: free(daemon_context->io.terminator); daemon_context->io.terminator=strdup(optarg); break;
+        case OPT_RESPONSE_TERM: free(daemon_context->io.response_terminator); daemon_context->io.response_terminator=strdup(optarg); break;
+        case OPT_PROVIDER: free(daemon_context->provider.provider); daemon_context->provider.provider=strdup(optarg); break;
+        case OPT_MODEL: free(daemon_context->provider.model); daemon_context->provider.model=strdup(optarg); break;
+        case OPT_BASE_URL: free(daemon_context->provider.base_url); daemon_context->provider.base_url=strdup(optarg); break;
+        case OPT_ENDPOINT: free(daemon_context->provider.endpoint); daemon_context->provider.endpoint=strdup(optarg); break;
+        case OPT_ENCRYPT: daemon_context->security.enabled=TRUE; break;
+        case OPT_NO_ENCRYPT: daemon_context->security.enabled=FALSE; break;
+        case OPT_MASTER_KEY: free(daemon_context->security.master_key); daemon_context->security.master_key=strdup(optarg); break;
+        case OPT_MAX_CHUNK: daemon_context->chunk.max_chunk=(size_t)strtoull(optarg,NULL,10); break;
+        case OPT_CHUNK_OVERLAP: daemon_context->chunk.overlap=(size_t)strtoull(optarg,NULL,10); break;
+        case OPT_RETRIES: daemon_context->retry.max_retries=atoi(optarg); break;
+        case OPT_RETRY_DELAY: daemon_context->retry.delay_sec=atoi(optarg); break;
         case OPT_MAX_SESSIONS:
-            d->runtime.max_sessions=atoi(optarg);
-            if (d->runtime.max_sessions < 1 || d->runtime.max_sessions > AID_MAX_SESSIONS) {
-                daemon_context_error(d,"--max-sessions must be between 1 and %d",AID_MAX_SESSIONS);
+            daemon_context->runtime.max_sessions=atoi(optarg);
+            if (daemon_context->runtime.max_sessions < 1 || daemon_context->runtime.max_sessions > AID_MAX_SESSIONS) {
+                daemon_context_error(daemon_context,"--max-sessions must be between 1 and %d",AID_MAX_SESSIONS);
                 return -1;
             }
             break;
         case OPT_SESSION_HISTORY:
-            d->runtime.session_history_max=(size_t)strtoull(optarg,NULL,10);
-            if (d->runtime.session_history_max < 1024 || d->runtime.session_history_max > AID_SESSION_BUFFER_MAX) {
-                daemon_context_error(d,"--session-history must be between 1024 and %u",AID_SESSION_BUFFER_MAX);
+            daemon_context->runtime.session_history_max=(size_t)strtoull(optarg,NULL,10);
+            if (daemon_context->runtime.session_history_max < 1024 || daemon_context->runtime.session_history_max > AID_SESSION_BUFFER_MAX) {
+                daemon_context_error(daemon_context,"--session-history must be between 1024 and %u",AID_SESSION_BUFFER_MAX);
                 return -1;
             }
             break;
         case OPT_MAX_AI_WORKERS:
-            d->runtime.max_ai_workers = atoi(optarg);
-            d->runtime.max_ai_workers_explicit = TRUE;
-            if (d->runtime.max_ai_workers < 1 || d->runtime.max_ai_workers > d->runtime.max_sessions) {
-                daemon_context_error(d, "--max-ai-workers must be between 1 and max-sessions (%d)", d->runtime.max_sessions);
+            daemon_context->runtime.max_ai_workers = atoi(optarg);
+            daemon_context->runtime.max_ai_workers_explicit = TRUE;
+            if (daemon_context->runtime.max_ai_workers < 1 || daemon_context->runtime.max_ai_workers > daemon_context->runtime.max_sessions) {
+                daemon_context_error(daemon_context, "--max-ai-workers must be between 1 and max-sessions (%d)", daemon_context->runtime.max_sessions);
                 return -1;
             }
             break;
         case OPT_MAX_QUEUED_REQUESTS:
-            d->runtime.max_queued_requests = atoi(optarg);
-            if (d->runtime.max_queued_requests < 1 || d->runtime.max_queued_requests > 1024) {
-                daemon_context_error(d, "--max-queued-requests must be between 1 and 1024");
+            daemon_context->runtime.max_queued_requests = atoi(optarg);
+            if (daemon_context->runtime.max_queued_requests < 1 || daemon_context->runtime.max_queued_requests > 1024) {
+                daemon_context_error(daemon_context, "--max-queued-requests must be between 1 and 1024");
                 return -1;
             }
             break;
         case OPT_MAX_LISTENERS:
-            d->runtime.max_listeners = atoi(optarg);
-            if (d->runtime.max_listeners < 1 || d->runtime.max_listeners > AID_MAX_LISTENERS) {
-                daemon_context_error(d, "--max-listeners must be between 1 and %d", AID_MAX_LISTENERS);
+            daemon_context->runtime.max_listeners = atoi(optarg);
+            if (daemon_context->runtime.max_listeners < 1 || daemon_context->runtime.max_listeners > AID_MAX_LISTENERS) {
+                daemon_context_error(daemon_context, "--max-listeners must be between 1 and %d", AID_MAX_LISTENERS);
                 return -1;
             }
             break;
         case OPT_LISTENER_OVERRIDE:
-            if (aid_listener_apply_override(d, optarg) != 0) return -1;
+            if (aid_listener_apply_override(daemon_context, optarg) != 0) return -1;
             break;
         default: aid_commands_usage(argv[0]); return 2;
         }
@@ -295,6 +315,7 @@ static char *trim_command(char *text)
 
 static gboolean privileged_command(const char *command)
 {
+    if (!strncmp(command, "/log level ", 11)) return TRUE;
     if (!strcmp(command, "/debug on") || !strcmp(command, "/debug off") ||
         !strcmp(command, "/verbose on") || !strcmp(command, "/verbose off") ||
         !strcmp(command, "/dump config") || !strcmp(command, "/ai retry on") ||
@@ -320,7 +341,10 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         pthread_mutex_lock(&session->mutex);
         gboolean is_privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
         pthread_mutex_unlock(&session->mutex);
-        response = aid_help_response(is_privileged);
+        response = aid_help_response(daemon_context, is_privileged);
+    } else if (!strncmp(command, "/plugins", 8) &&
+               (!command[8] || isspace((unsigned char)command[8]))) {
+        response = aid_plugins_manage(daemon_context, session, command);
     } else if (!strcmp(command, "/version")) {
         response = command_response("AID %s\n", AID_VERSION);
     } else if (!strcmp(command, "/enable")) {
@@ -349,6 +373,12 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         session->privilege_level = AID_PRIVILEGE_USER;
         pthread_mutex_unlock(&session->mutex);
         response = strdup(was_privileged ? "User mode.\nAID>" : "Already in user mode.\nAID>");
+    } else if (!strcmp(command, "/log status") || !strcmp(command, "/log level")) {
+        response = command_response("Logging level: %s\nConfigured default: %s\nRuntime override: %s\n%s",
+            aid_log_level_name((AidLogLevel)atomic_load(&daemon_context->logging.active_level)),
+            aid_log_level_name((AidLogLevel)atomic_load(&daemon_context->logging.configured_level)),
+            atomic_load(&daemon_context->logging.runtime_override) ? "active" : "none",
+            privilege_prompt(session));
     } else if (!strcmp(command, "/debug status")) {
         response = command_response("Debug: %s\n%s", daemon_context->runtime.debug ? "enabled" : "disabled", privilege_prompt(session));
     } else if (!strcmp(command, "/verbose status")) {
@@ -460,6 +490,19 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
         pthread_mutex_unlock(&session->mutex);
         if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.\n");
+        else if (!strncmp(command, "/log level ", 11)) {
+            const char *level_text = command + 11;
+            AidLogLevel requested_level;
+            if (!strcmp(level_text, "default")) {
+                aid_log_reset_level(daemon_context);
+                response = strdup("Logging level restored to configured default.\nAID#");
+            } else if (aid_log_parse_level(level_text, &requested_level)) {
+                aid_log_set_level(daemon_context, requested_level);
+                response = command_response("Logging level: %s\nAID#", aid_log_level_name(requested_level));
+            } else {
+                response = strdup("% Invalid level. Use error, warn, info, debug, trace, or default.\nAID#");
+            }
+        }
         else if (!strcmp(command, "/debug on")) { daemon_context->runtime.debug = TRUE; response = strdup("Debug enabled.\nAID#"); }
         else if (!strcmp(command, "/debug off")) { daemon_context->runtime.debug = FALSE; response = strdup("Debug disabled.\nAID#"); }
         else if (!strcmp(command, "/verbose on")) { daemon_context->runtime.verbose = TRUE; response = strdup("Verbose enabled.\nAID#"); }
@@ -510,6 +553,14 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         else if (!strncmp(command, "/ai retry off", 13) && (command[13] == '\0' || isspace((unsigned char)command[13]))) { daemon_context->retry.enabled = FALSE; response = strdup("AI retry disabled.\nAID#"); }
         else if (!strncmp(command, "/ai retry max ", 14)) { int value=atoi(command+14); if(value<0||value>100) response=strdup("% Invalid retry count. Use 0-100.\n"); else { daemon_context->retry.max_retries=value; response=command_response("AI retry max set to %d.\nAID#",value); } }
         else if (!strncmp(command, "/ai retry delay ", 16)) { int value=atoi(command+16); if(value<0||value>3600) response=strdup("% Invalid retry delay. Use 0-3600 seconds.\n"); else { daemon_context->retry.delay_sec=value; response=command_response("AI retry delay set to %d seconds.\nAID#",value); } }
+    } else if (aid_plugins_is_command(daemon_context, command)) {
+        /* Do not enqueue oversized local commands or forward them to AI. */
+        const char *arguments = command + strcspn(command, " \t\r\n\v\f");
+        while (*arguments && isspace((unsigned char)*arguments)) arguments++;
+        if (strlen(arguments) > AID_PLUGIN_MAX_INPUT ||
+            strlen(payload) > AID_PLUGIN_MAX_INPUT + 128)
+            response = strdup("% Plugin input exceeds maximum size.");
+        /* Otherwise the session worker handles registered commands. */
     } else {
         response = strdup("% Unknown command. Use /help.\n");
     }

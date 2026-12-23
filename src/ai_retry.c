@@ -1,6 +1,5 @@
-// Part of aid the Artificial intelligence Daemon
-// ai_retry.c
-// functions handling AI retry handling
+// Part of AID the Artificial Intelligence Daemon
+// AI provider retry handling.
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026
@@ -11,55 +10,71 @@
 #include <unistd.h>
 #include <json-c/json.h>
 
-int aid_retry_transient(long c,const char *b) {
-    if (c==0 || c==408 || c==409 || c==425 || c==429 || (c>=500&&c<=599)) {
+int aid_retry_transient(long http_status_code, const char *response_body)
+{
+    if (http_status_code == 0 || http_status_code == 408 ||
+        http_status_code == 409 || http_status_code == 425 ||
+        http_status_code == 429 ||
+        (http_status_code >= 500 && http_status_code <= 599)) {
         return 1;
     }
 
-    if (b&&(strcasestr(b,"rate limit") || strcasestr(b,"too many requests") || strcasestr(b,"temporarily unavailable") || strcasestr(b,"overloaded"))) {
+    if (response_body &&
+        (strcasestr(response_body, "rate limit") ||
+         strcasestr(response_body, "too many requests") ||
+         strcasestr(response_body, "temporarily unavailable") ||
+         strcasestr(response_body, "overloaded"))) {
         return 1;
     }
     return 0;
 }
 
-double aid_retry_delay(const char *b,double fallback){
-    if (b) {
-        struct json_object *r = json_tokener_parse(b);
-
-        if (r) {
-            struct json_object *x=NULL;
-            if(json_object_object_get_ex(r,"retry_after",&x) && json_object_is_type(x,json_type_double)) {
-                double v = json_object_get_double(x);
-                json_object_put(r);
-                return v;
-            } 
-
-            json_object_put(r);
+double aid_retry_delay(const char *response_body, double fallback_delay)
+{
+    if (response_body) {
+        struct json_object *response_json = json_tokener_parse(response_body);
+        if (response_json) {
+            struct json_object *retry_after_json = NULL;
+            if (json_object_object_get_ex(response_json, "retry_after", &retry_after_json) &&
+                json_object_is_type(retry_after_json, json_type_double)) {
+                double retry_after_seconds = json_object_get_double(retry_after_json);
+                json_object_put(response_json);
+                return retry_after_seconds;
+            }
+            json_object_put(response_json);
         }
-
     }
-    return fallback;
+    return fallback_delay;
 }
 
-char *aid_retry_execute(DaemonContext *d,AidHttpAttempt fn,const char *payload,void *ud,long *code) {
-    int attempts=d->retry.enabled ? (d->retry.max_retries+1>1?d->retry.max_retries+1:1) : 1;
-    char *raw=NULL;
-    long c=0;
-    for(int i=0;i<attempts;i++) {
-        raw=fn(payload,&c,ud);
-        if (!aid_retry_transient(c,raw) || i==attempts-1) {
+char *aid_retry_execute(DaemonContext *daemon_context, AidHttpAttempt http_attempt,
+                        const char *payload, void *user_data, long *status_code)
+{
+    int maximum_attempts = daemon_context->retry.enabled
+        ? (daemon_context->retry.max_retries + 1 > 1
+           ? daemon_context->retry.max_retries + 1 : 1)
+        : 1;
+    char *response_body = NULL;
+    long http_status_code = 0;
+
+    for (int attempt_index = 0; attempt_index < maximum_attempts; attempt_index++) {
+        response_body = http_attempt(payload, &http_status_code, user_data);
+        if (!aid_retry_transient(http_status_code, response_body) ||
+            attempt_index == maximum_attempts - 1) {
             break;
         }
-        
-        d->retry.total_retries++;
-        double delay = aid_retry_delay(raw,d->retry.delay_sec*(1<<(i<4?i:4)));
-        sleep((unsigned int)(delay<60.0?delay:60.0));
-        free(raw);
-        raw=NULL;
+
+        daemon_context->retry.total_retries++;
+        int capped_exponent = attempt_index < 4 ? attempt_index : 4;
+        double fallback_delay = daemon_context->retry.delay_sec * (1 << capped_exponent);
+        double retry_delay_seconds = aid_retry_delay(response_body, fallback_delay);
+        sleep((unsigned int)(retry_delay_seconds < 60.0 ? retry_delay_seconds : 60.0));
+        free(response_body);
+        response_body = NULL;
     }
-    
-    if (code) {
-        *code=c;
+
+    if (status_code) {
+        *status_code = http_status_code;
     }
-    return raw;
+    return response_body;
 }

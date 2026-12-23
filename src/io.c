@@ -822,7 +822,12 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
     }
     pthread_mutex_unlock(&daemon_context->sessions_mutex);
 
+    /* Do not hold listeners_mutex during a blocking wait. Session workers
+     * need this mutex to send responses to clients. Reacquire it before
+     * inspecting listener state or processing ready descriptors. */
+    pthread_mutex_unlock(&daemon_context->listeners_mutex);
     int poll_result = poll(poll_descriptors, descriptor_count, timeout_ms);
+    pthread_mutex_lock(&daemon_context->listeners_mutex);
     if (poll_result < 0) return errno == EINTR ? 0 : -1;
     if (poll_result == 0) return 0;
 

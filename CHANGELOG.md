@@ -1,3 +1,16 @@
+## 0.4.9-plugin-dev1 (development checkpoint)
+
+- Add optional native plugin registry and versioned ABI SDK.
+- Add startup .so scan, trusted-directory validation, dynamic help,
+  privileged runtime enable/disable and session-worker dispatch.
+- Supply independent example module and local integration tests.
+- Fix UTF-8 auto-chunk nonprogress, cap pathological chunk counts and add regression.
+- Rename remaining single-letter config and getopt identifiers without touching literals;
+  correct three malformed numeric format strings.
+- Add plugin configuration, CLI and environment controls. Preserve existing listener
+  settings, AID1 protocol and logging checkpoint.
+- LDAP and AI tool calling are still pending. See README-PLUGINS.md for test limitations.
+
 # AID Changelog
 
 ## 0.4.6
@@ -30,3 +43,10 @@
 - Added session-scoped privilege state and command authorization.
 
 Earlier changes are documented in the release source history.
+
+## 0.4.7 maintenance update (2026-10-29)
+- Corrected `AID_VERSION` to 0.4.7; existing `main.h` declaration remains the single exported version symbol.
+- Released `listeners_mutex` during the blocking `poll()` in the I/O service loop, then reacquired it before processing events. This prevents the poll timeout from delaying worker responses. Requires runtime regression testing for listener changes and shutdown races.
+- Reworked `ai_retry.c` into readable C formatting with descriptive local and parameter names, preserving its existing retry behavior.
+- Renamed abbreviated configuration key/value locals in the config parsing section.
+- Built successfully with `make`; live transport/concurrency regression testing remains outstanding.

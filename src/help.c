@@ -5,11 +5,12 @@
 // 10/2026
 
 #include "help.h"
+#include "plugin_manager.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-char *aid_help_response(gboolean privileged)
+char *aid_help_response(DaemonContext *dc, gboolean privileged)
 {
     static const char help_body[] =
         "AID command reference\n"
@@ -24,7 +25,12 @@ char *aid_help_response(gboolean privileged)
         "  /sessions             List active client sessions\n"
         "  /session              Display this client session\n"
         "  /listeners            List configured listener endpoints\n"
+        "  /plugins [status]     List loaded native plugins\n"
+        "  /plugins commands    List available plugin commands\n"
+        "  /plugins info <name> Display plugin information\n"
         "  /listener status      Display listener status\n"
+        "  /log status          Display active and configured log levels\n"
+        "  /log level           Display active log level\n"
         "  /debug status         Display debug state\n"
         "  /verbose status       Display verbose logging state\n"
         "  /ai retry status      Display AI retry settings\n"
@@ -33,6 +39,7 @@ char *aid_help_response(gboolean privileged)
         "\n"
         "PRIVILEGED EXEC COMMANDS (AID#)\n"
         "------------------------------\n"
+        "  /log level <level>   Set error/warn/info/debug/trace/default\n"
         "  /debug on             Enable debug logging\n"
         "  /debug off            Disable debug logging\n"
         "  /verbose on           Enable verbose logging\n"
@@ -42,6 +49,8 @@ char *aid_help_response(gboolean privileged)
         "  /ai retry status      Display AI retry state\n"
         "  /ai retry max <n>     Set maximum retry attempts (0-100)\n"
         "  /ai retry delay <s>   Set base retry delay in seconds (0-3600)\n"
+        "  /plugins enable <name>  Enable a loaded plugin\n"
+        "  /plugins disable <name> Disable a loaded plugin\n"
         "  /dump config          Show how to inspect effective startup config\n"
         "  /listeners add udp <name> <port> [bind-address]\n"
         "                        Add and start a UDP listener\n"
@@ -65,9 +74,15 @@ char *aid_help_response(gboolean privileged)
         : "\nCurrent privilege: USER\nAID>";
     size_t body_length = sizeof(help_body) - 1;
     size_t mode_length = strlen(mode_line);
-    char *response = malloc(body_length + mode_length + 2);
-    if (!response) return NULL;
-    memcpy(response, help_body, body_length);
-    memcpy(response + body_length, mode_line, mode_length + 1);
+    char *plugin_help = aid_plugins_help(dc, privileged);
+    size_t plugin_length = plugin_help ? strlen(plugin_help) : 0;
+    char *response = malloc(body_length + plugin_length + mode_length + 1);
+    if (response) {
+        memcpy(response, help_body, body_length);
+        if (plugin_length)
+            memcpy(response + body_length, plugin_help, plugin_length);
+        memcpy(response + body_length + plugin_length, mode_line, mode_length + 1);
+    }
+    free(plugin_help);
     return response;
 }

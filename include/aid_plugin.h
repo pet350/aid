@@ -1,0 +1,64 @@
+/* AID native plugin SDK, ABI 1. By Peter Talbott, assisted by OpenAI.
+ * This header is independent of AID's private daemon structures. */
+#ifndef AID_PLUGIN_H
+#define AID_PLUGIN_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define AID_PLUGIN_ABI_VERSION 1u
+#define AID_PLUGIN_ENTRY "aid_plugin_get_descriptor"
+#define AID_PLUGIN_MAX_OPERATIONS 16u
+#define AID_PLUGIN_MAX_INPUT 16384u
+#define AID_PLUGIN_MAX_OUTPUT 8192u
+
+#define AID_PLUGIN_USER_CALLABLE (1u << 0)
+#define AID_PLUGIN_PRIVILEGED    (1u << 1)
+/* Metadata only in ABI 1 checkpoint; AI dispatch is not implemented yet. */
+#define AID_PLUGIN_AI_CALLABLE   (1u << 2)
+
+typedef struct {
+    uint32_t struct_size;
+    uint64_t session_id;
+    uint32_t privileged;
+    const char *command;        /* Registered slash command, without arguments. */
+    const char *input;          /* Arguments, NUL terminated. */
+    size_t input_length;
+    char *output;              /* Caller-owned buffer, never free or retain. */
+    size_t output_capacity;     /* Includes space for NUL. */
+    size_t output_length;       /* Set by plugin, excluding NUL. */
+} AIDPluginIO;
+
+/* Return 0 on success, nonzero on failure. Write a short error to output if
+ * possible. Callbacks can run concurrently; protect any shared plugin state.
+ * No pointers in AIDPluginIO may be used after execute returns. */
+typedef int (*AIDPluginExecute)(void *plugin_state, AIDPluginIO *io);
+
+typedef struct {
+    const char *name;           /* Unique within a plugin. */
+    const char *command;        /* /lowercase-name, one token. */
+    const char *description;
+    const char *parameters_json; /* Optional future AI tool schema. */
+    uint32_t flags;
+    AIDPluginExecute execute;
+} AIDPluginOperation;
+
+typedef struct {
+    uint32_t abi_version;
+    uint32_t struct_size;
+    const char *name;
+    const char *version;
+    const char *description;
+    const AIDPluginOperation *operations;
+    size_t operation_count;
+    int (*initialize)(void **plugin_state); /* Optional. Clean up on failure. */
+    void (*shutdown)(void *plugin_state);   /* Optional. After workers join. */
+} AIDPluginDescriptor;
+
+typedef const AIDPluginDescriptor *(*AIDPluginGetDescriptor)(void);
+
+/* Every module exports this one entry point. Descriptor and strings must
+ * remain immutable and valid until unload. Native plugins are trusted code. */
+const AIDPluginDescriptor *aid_plugin_get_descriptor(void);
+
+#endif

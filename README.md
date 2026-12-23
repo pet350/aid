@@ -1,3 +1,9 @@
+# Plugin development checkpoint
+
+See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev1
+plugin ABI, setup, tests and release status. The original documentation
+below describes the inherited daemon features.
+
 # AID 0.4.6
 
 **AID = AI Daemon**
@@ -685,3 +691,18 @@ AID# /listeners reset udp-tools
 Listener names are stable identifiers and may contain letters, digits, hyphens, and underscores. Names must be unique. UDP ports must be in the range 1-65535. The optional UDP bind address defaults to `0.0.0.0`. The optional serial baud rate defaults to `115200`; the device must exist and be accessible to the AID process. UDP encryption inherits the global encryption setting, while newly added UNIX and serial listeners default to plaintext. Configure the global master key and encryption settings carefully before exposing a UDP listener.
 
 Adding a listener opens it immediately. If opening fails, AID reports the failure and logs the reason. `/listeners reset <name>` closes and reopens that endpoint with its existing settings; `/listeners stop <name>` closes it and marks it disabled. These commands do not stop other listeners or terminate the daemon. Runtime additions and state changes are lost when AID restarts.
+
+### Crypto diagnostics (`aid-crypt`)
+
+`make` also builds `aid-crypt`, a standalone diagnostic executable using the same
+crypto functions as the daemon. `make install` installs it in `$(PREFIX)/bin`.
+
+* `aid-crypt --self-test` checks stored-key encryption/decryption and UDP
+  transport encryption/decryption round trips with non-secret test values.
+* `aid-crypt --verify-key -c /etc/aid/aid.conf` reads the encrypted API key
+  from that configuration file and prompts for its master key on the controlling
+  terminal with echo disabled. It reports only success and key length, never
+  the decrypted secret. It does **not** test whether the provider accepts it.
+
+Run the key verification only on a trusted terminal. The utility does not
+change the daemon, its configuration, or its listener settings.

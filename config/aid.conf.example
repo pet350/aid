@@ -13,6 +13,11 @@ session_history_max=131072
 pid_file=/run/aid/aid.pid
 log_file=/run/aid/aid.log
 
+# ---------------- NATIVE PLUGINS ----------------
+# Trusted administrator-installed shared libraries; opt-in startup scan.
+plugins_enabled=false
+# plugin_directory=/usr/local/lib/aid/plugins
+
 # ---------------- AI ----------------
 provider=gemini
 model=gemini-2.5-flash

@@ -10,7 +10,7 @@
 
 #include "daemon_context.h"
 
-extern const char *AID_VERSION;
+extern const char *const AID_VERSION;
 
 void on_signal(int signal_number);
 int fail(DaemonContext *daemon_context, const char *fallback_message);

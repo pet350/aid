@@ -10,6 +10,6 @@
 
 #include "daemon_context.h"
 
-char *aid_openai_send(DaemonContext *d,const char *prompt,long *http_code);
+char *aid_openai_send(DaemonContext *daemon_context,const char *prompt,long *http_code);
 
 #endif

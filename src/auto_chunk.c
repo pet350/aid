@@ -58,7 +58,10 @@ void aid_auto_chunk_reset(DaemonContext *daemon_context)
 
 static gboolean add_chunk(AidChunks *chunks, char *chunk_data)
 {
-    if (!chunks || !chunk_data) { free(chunk_data); return FALSE; }
+    if (!chunks || !chunk_data || chunks->len >= 4096) {
+        free(chunk_data);
+        return FALSE;
+    }
     if (chunks->len == chunks->cap) {
         size_t new_capacity = chunks->cap ? chunks->cap * 2 : 8;
         if (new_capacity < chunks->cap || new_capacity > SIZE_MAX / sizeof(char *)) {
@@ -89,6 +92,8 @@ AidChunks *aid_auto_chunk(DaemonContext *daemon_context, const char *payload)
 
     size_t maximum_chunk_size = daemon_context->chunk.max_chunk
                               ? daemon_context->chunk.max_chunk : 32768;
+    /* Up to four bytes are required for a UTF-8 codepoint. */
+    if (maximum_chunk_size < 4) maximum_chunk_size = 4;
     if (!daemon_context->chunk.enabled || payload_length <= maximum_chunk_size) {
         if (!add_chunk(chunks, strdup(payload))) {
             aid_auto_chunks_free(chunks);
@@ -106,11 +111,19 @@ AidChunks *aid_auto_chunk(DaemonContext *daemon_context, const char *payload)
 
     while (start_offset < payload_length) {
         size_t chunk_start_offset = start_offset;
-        size_t limit_offset = start_offset + maximum_chunk_size;
-        if (limit_offset > payload_length) limit_offset = payload_length;
+        size_t remaining_length = payload_length - start_offset;
+        size_t limit_offset = remaining_length <= maximum_chunk_size
+                            ? payload_length : start_offset + maximum_chunk_size;
 
-        size_t end_offset = natural_boundary(payload, start_offset, limit_offset);
-        if (end_offset <= start_offset) end_offset = limit_offset;
+        size_t end_offset = limit_offset;
+        if (limit_offset != payload_length) {
+            end_offset = natural_boundary(payload, start_offset, limit_offset);
+            /* Do not select a stale newline/space deep in the overlap. */
+            if (end_offset - start_offset < maximum_chunk_size / 2)
+                end_offset = safe_boundary(payload, start_offset, limit_offset);
+            if (end_offset <= start_offset)
+                end_offset = limit_offset;
+        }
 
         if (!add_chunk(chunks, strndup(payload + start_offset, end_offset - start_offset))) {
             aid_auto_chunks_free(chunks);
@@ -124,14 +137,17 @@ AidChunks *aid_auto_chunk(DaemonContext *daemon_context, const char *payload)
         if (start_offset < payload_length && daemon_context->chunk.overlap) {
             size_t chunk_span = end_offset - chunk_start_offset;
             size_t overlap_bytes = daemon_context->chunk.overlap;
-            if (overlap_bytes >= chunk_span) {
-                overlap_bytes = chunk_span > 1 ? chunk_span - 1 : 0;
-            }
+            /* Retain overlap without repeatedly copying almost the same chunk. */
+            if (overlap_bytes > chunk_span / 2)
+                overlap_bytes = chunk_span / 2;
             start_offset = end_offset - overlap_bytes;
-            while (start_offset > 0 &&
+            while (start_offset > chunk_start_offset &&
                    ((unsigned char)payload[start_offset] & 0xc0) == 0x80) {
                 start_offset--;
             }
+            /* A UTF-8 rewind must never keep or move behind the old start. */
+            if (start_offset <= chunk_start_offset)
+                start_offset = end_offset;
         }
     }
 

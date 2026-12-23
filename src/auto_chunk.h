@@ -10,9 +10,9 @@
 
 #include "daemon_context.h"
 
-typedef struct { 
-    char **items; 
-    size_t len; 
+typedef struct {
+    char **items;
+    size_t len;
     size_t cap;
 } AidChunks;
 

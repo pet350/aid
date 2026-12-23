@@ -10,10 +10,11 @@
 #include <stdarg.h>
 #include <time.h>
 #include <pthread.h>
+#include <strings.h>
 
 static pthread_mutex_t logging_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-static const char *level_name(AidLogLevel level)
+const char *aid_log_level_name(AidLogLevel level)
 {
     switch (level) {
         case AID_LOG_ERROR: return "ERROR";
@@ -25,12 +26,42 @@ static const char *level_name(AidLogLevel level)
     return "INFO ";
 }
 
+gboolean aid_log_parse_level(const char *name, AidLogLevel *level)
+{
+    static const char *names[] = {"error", "warn", "info", "debug", "trace"};
+    if (!name || !level) return FALSE;
+    for (int index = 0; index < 5; index++) {
+        if (!strcasecmp(name, names[index])) {
+            *level = (AidLogLevel)index;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+void aid_log_set_level(DaemonContext *dc, AidLogLevel level)
+{
+    if (!dc || level < AID_LOG_ERROR || level > AID_LOG_TRACE) return;
+    AidLogLevel previous = (AidLogLevel)atomic_exchange(&dc->logging.active_level, level);
+    atomic_store(&dc->logging.runtime_override, TRUE);
+    /* Audit output bypasses ordinary level filtering. */
+    aid_log(dc, "[AUDIT] [LOG] level changed %s -> %s", aid_log_level_name(previous), aid_log_level_name(level));
+}
+
+void aid_log_reset_level(DaemonContext *dc)
+{
+    if (!dc) return;
+    AidLogLevel configured = (AidLogLevel)atomic_load(&dc->logging.configured_level);
+    AidLogLevel previous = (AidLogLevel)atomic_exchange(&dc->logging.active_level, configured);
+    atomic_store(&dc->logging.runtime_override, FALSE);
+    aid_log(dc, "[AUDIT] [LOG] level restored %s -> %s", aid_log_level_name(previous), aid_log_level_name(configured));
+}
+
 void aid_log_level(DaemonContext *d, AidLogLevel level, const char *component, const char *fmt, ...)
 {
     if (!d) return;
+    if ((int)level > atomic_load(&d->logging.active_level)) return;
     pthread_mutex_lock(&logging_mutex);
-    if (level == AID_LOG_DEBUG && !d->runtime.debug && !d->runtime.verbose) { pthread_mutex_unlock(&logging_mutex); return; }
-    if (level == AID_LOG_TRACE && !d->runtime.debug) { pthread_mutex_unlock(&logging_mutex); return; }
 
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -41,7 +72,7 @@ void aid_log_level(DaemonContext *d, AidLogLevel level, const char *component, c
     strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &tmv);
 
     fprintf(stderr, "[%s.%03ld] [%s] [%s] ", timestamp, ts.tv_nsec / 1000000L,
-            level_name(level), component ? component : "AID");
+            aid_log_level_name(level), component ? component : "AID");
 
     va_list ap;
     va_start(ap, fmt);

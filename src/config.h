@@ -11,8 +11,8 @@
 #include "daemon_context.h"
 
 // Function Prototype
-int aid_config_load(DaemonContext *d,const char *path);
-int aid_config_finalize(DaemonContext *d);
-void aid_config_dump(const DaemonContext *d);
+int aid_config_load(DaemonContext *dc,const char *path);
+int aid_config_finalize(DaemonContext *dc);
+void aid_config_dump(const DaemonContext *dc);
 
 #endif

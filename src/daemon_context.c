@@ -11,12 +11,19 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include "daemon_context.h"
+#include "plugin_manager.h"
+
+#ifndef AID_PLUGIN_DIR
+#define AID_PLUGIN_DIR "/usr/local/lib/aid/plugins"
+#endif
 
 void daemon_context_init(DaemonContext *daemon_context)
 {
     memset(daemon_context, 0, sizeof(*daemon_context));
 
     pthread_mutex_init(&daemon_context->sessions_mutex, NULL);
+    pthread_mutex_init(&daemon_context->plugins.mutex, NULL);
+    daemon_context->plugins.directory = strdup(AID_PLUGIN_DIR);
     pthread_mutexattr_t listener_mutex_attributes;
     pthread_mutexattr_init(&listener_mutex_attributes);
     pthread_mutexattr_settype(&listener_mutex_attributes, PTHREAD_MUTEX_RECURSIVE);
@@ -32,6 +39,9 @@ void daemon_context_init(DaemonContext *daemon_context)
     daemon_context->runtime.foreground = TRUE;
     atomic_init(&daemon_context->runtime.verbose, FALSE);
     atomic_init(&daemon_context->runtime.debug, FALSE);
+    atomic_init(&daemon_context->logging.configured_level, 2); /* INFO */
+    atomic_init(&daemon_context->logging.active_level, 2);
+    atomic_init(&daemon_context->logging.runtime_override, FALSE);
     daemon_context->runtime.max_sessions = AID_MAX_SESSIONS;
     daemon_context->runtime.max_ai_workers = AID_DEFAULT_AI_WORKERS;
     daemon_context->runtime.max_queued_requests = AID_DEFAULT_QUEUED_REQUESTS;
@@ -123,6 +133,10 @@ void daemon_context_free(DaemonContext *daemon_context)
         pthread_cond_destroy(&session->condition);
         pthread_mutex_destroy(&session->mutex);
     }
+
+    aid_plugins_shutdown(daemon_context);
+    free(daemon_context->plugins.directory);
+    pthread_mutex_destroy(&daemon_context->plugins.mutex);
 
     free(daemon_context->files.config_file);
     free(daemon_context->files.pid_file);

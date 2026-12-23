@@ -11,11 +11,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdatomic.h>
 #include <sys/socket.h>
 #include <pthread.h>
 #include "aid_types.h"
+#include "../include/aid_plugin.h"
 
+#define AID_MAX_PLUGINS 32
 #define AID_MAX_SESSIONS 32
 #define AID_MAX_LISTENERS 32
 #define AID_DEFAULT_AI_WORKERS 8
@@ -45,6 +48,12 @@ typedef struct {
     gint max_listeners;
     size_t session_history_max;
 } AidRuntime;
+
+typedef struct {
+    atomic_int configured_level;
+    atomic_int active_level;
+    atomic_bool runtime_override;
+} AidLogging;
 
 typedef struct {
     gchar *config_file;
@@ -147,6 +156,8 @@ typedef struct {
 typedef struct AidRequest {
     guint64 request_id;
     gchar *payload;
+    gboolean plugin_request;
+    gboolean privileged_at_enqueue;
     struct AidRequest *next;
 } AidRequest;
 
@@ -199,8 +210,67 @@ typedef struct AidSession {
     AidChunk chunk;
 } AidSession;
 
+/* LDAP configuration and worker lifecycle are owned by DaemonContext.
+ * LDAP requests and credentials remain private to ldap_auth.c. */
+typedef struct {
+    const char *server_uri;
+    const char *base_dn;
+    const char *user_ou;
+    const char *group_ou;
+    const char *username_attribute;
+    const char *required_group;
+    const char *lookup_bind_dn;
+    const char *lookup_password;
+    int user_scope;
+    int group_scope;
+    int timeout_seconds;
+} AidLdapConfig;
+
+typedef enum {
+    AID_LDAP_AUTHORIZED,
+    AID_LDAP_DENIED,
+    AID_LDAP_ERROR,
+    AID_LDAP_SHUTDOWN
+} AidLdapResult;
+
+typedef struct AidLdapRequest AidLdapRequest;
+typedef struct {
+    pthread_t thread;
+    pthread_mutex_t mutex;
+    pthread_cond_t condition;
+    AidLdapRequest *pending;
+    bool running;
+    bool stopping;
+    AidLdapConfig config;
+} AidLdapWorker;
+
+typedef struct {
+    AidLdapConfig config;
+    AidLdapWorker worker;
+    gboolean enabled;
+} AidLdapContext;
+
+/* One registry for native plugin metadata, state and callback dispatch. */
+typedef struct {
+    void *library_handle;
+    void *plugin_state;
+    const AIDPluginDescriptor *descriptor;
+    int library_fd;
+    gboolean enabled;
+    size_t active_calls;
+} AidPlugin;
+
+typedef struct {
+    gboolean enabled;
+    gchar *directory;
+    pthread_mutex_t mutex;
+    size_t count;
+    AidPlugin entries[AID_MAX_PLUGINS];
+} AidPluginContext;
+
 struct DaemonContext {
     AidRuntime runtime;
+    AidLogging logging;
     AidFiles files;
     AidProvider provider;
     AidSecurity security;
@@ -209,6 +279,8 @@ struct DaemonContext {
     AidIO io;
     AidStats stats;
     AidError error;
+    AidLdapContext ldap;
+    AidPluginContext plugins;
 
     AidSession sessions[AID_MAX_SESSIONS];
     AidListener listeners[AID_MAX_LISTENERS];

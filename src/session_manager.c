@@ -7,6 +7,7 @@
 // 10/2026
 
 #include "session_manager.h"
+#include "plugin_manager.h"
 #include "ai_provider.h"
 #include "io.h"
 #include "logging.h"
@@ -192,12 +193,34 @@ static void *session_worker(void *argument)
                  request_length,
                  queued_after_dequeue);
 
-        char *provider_prompt = build_session_prompt(session,
-                                                      request->payload,
-                                                      daemon_context->runtime.session_history_max);
         char *response = NULL;
-
-        if (provider_prompt) {
+        char *provider_prompt = NULL;
+        if (request->plugin_request) {
+            gboolean success = FALSE;
+            if (acquire_ai_worker_slot(daemon_context)) {
+                response = aid_plugins_execute(daemon_context, session,
+                                               request->payload,
+                                               request->privileged_at_enqueue,
+                                               &success);
+                release_ai_worker_slot(daemon_context);
+            } else {
+                response = strdup("AID is shutting down");
+            }
+            pthread_mutex_lock(&session->mutex);
+            if (success) session->requests_completed++;
+            else session->requests_failed++;
+            pthread_mutex_unlock(&session->mutex);
+            pthread_mutex_lock(&daemon_context->stats.mutex);
+            if (success) daemon_context->stats.successful_requests++;
+            else daemon_context->stats.failed_requests++;
+            pthread_mutex_unlock(&daemon_context->stats.mutex);
+        } else {
+            provider_prompt = build_session_prompt(session, request->payload,
+                                                    daemon_context->runtime.session_history_max);
+        }
+        if (request->plugin_request) {
+            /* Local plugin output does not enter conversation history. */
+        } else if (provider_prompt) {
             /* Build a provider-only context. Never copy pthread mutexes or live session tables. */
             DaemonContext worker_context;
             memset(&worker_context, 0, sizeof(worker_context));
@@ -452,6 +475,7 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
 
     AidRequest *request = calloc(1, sizeof(*request));
     if (!request) return -1;
+    request->plugin_request = aid_plugins_is_command(daemon_context, payload);
     request->payload = strdup(payload);
     if (!request->payload) {
         free(request);
@@ -473,6 +497,7 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
         return -2;
     }
 
+    request->privileged_at_enqueue = session->privilege_level == AID_PRIVILEGE_ENABLE;
     request->request_id = ++session->next_request_id;
     if (session->request_tail) session->request_tail->next = request;
     else session->request_head = request;
