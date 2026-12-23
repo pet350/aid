@@ -94,8 +94,8 @@ static int make_nonblocking(int file_descriptor)
 
 static AidListener *find_listener(DaemonContext *daemon_context, const char *name)
 {
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (listener->name && !strcmp(listener->name, name)) return listener;
     }
     return NULL;
@@ -160,8 +160,8 @@ int aid_listener_apply_override(DaemonContext *daemon_context, const char *speci
 
 int aid_io_finalize_listeners(DaemonContext *daemon_context)
 {
-    if (daemon_context->listener_count == 0) {
-        AidListener *listener = &daemon_context->listeners[0];
+    if (daemon_context->listeners.count == 0) {
+        AidListener *listener = &daemon_context->listeners.entries[0];
         memset(listener, 0, sizeof(*listener));
         listener->initialized = TRUE;
         listener->enabled = TRUE;
@@ -178,21 +178,21 @@ int aid_io_finalize_listeners(DaemonContext *daemon_context)
         listener->data_bits = daemon_context->io.data_bits;
         listener->stop_bits = daemon_context->io.stop_bits;
         listener->fd = -1;
-        daemon_context->listener_count = 1;
+        daemon_context->listeners.count = 1;
         if (!listener->name || !listener->terminator || !listener->response_terminator) {
             daemon_context_error(daemon_context, "out of memory creating default listener");
             return -1;
         }
     }
 
-    if (daemon_context->listener_count > daemon_context->runtime.max_listeners) {
+    if (daemon_context->listeners.count > daemon_context->runtime.max_listeners) {
         daemon_context_error(daemon_context, "configured listeners (%d) exceeds max_listeners (%d)",
-                             daemon_context->listener_count, daemon_context->runtime.max_listeners);
+                             daemon_context->listeners.count, daemon_context->runtime.max_listeners);
         return -1;
     }
 
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (listener->fd == 0) listener->fd = -1;
         if (!listener->name || !*listener->name) {
             daemon_context_error(daemon_context, "listener %d has no name", listener_index);
@@ -219,7 +219,7 @@ int aid_io_finalize_listeners(DaemonContext *daemon_context)
             }
         }
         for (int prior_index = 0; prior_index < listener_index; prior_index++) {
-            if (!strcmp(listener->name, daemon_context->listeners[prior_index].name)) {
+            if (!strcmp(listener->name, daemon_context->listeners.entries[prior_index].name)) {
                 daemon_context_error(daemon_context, "duplicate listener name '%s'", listener->name);
                 return -1;
             }
@@ -393,9 +393,9 @@ static void close_listener_endpoint(AidListener *listener)
 
 static void retire_serial_sessions(DaemonContext *daemon_context, int listener_index)
 {
-    pthread_mutex_lock(&daemon_context->sessions_mutex);
+    pthread_mutex_lock(&daemon_context->sessions.mutex);
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         if (session->active && session->transport_type == AID_IO_SERIAL &&
             session->listener_index == listener_index) {
@@ -406,23 +406,23 @@ static void retire_serial_sessions(DaemonContext *daemon_context, int listener_i
         }
         pthread_mutex_unlock(&session->mutex);
     }
-    pthread_mutex_unlock(&daemon_context->sessions_mutex);
+    pthread_mutex_unlock(&daemon_context->sessions.mutex);
 }
 
 static gboolean wait_for_serial_sessions(DaemonContext *daemon_context, int listener_index)
 {
     for (int attempt = 0; attempt < 500; attempt++) {
         gboolean active_found = FALSE;
-        pthread_mutex_lock(&daemon_context->sessions_mutex);
+        pthread_mutex_lock(&daemon_context->sessions.mutex);
         for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-            AidSession *session = &daemon_context->sessions[session_index];
+            AidSession *session = &daemon_context->sessions.entries[session_index];
             pthread_mutex_lock(&session->mutex);
             if (session->active && session->transport_type == AID_IO_SERIAL &&
                 session->listener_index == listener_index) active_found = TRUE;
             pthread_mutex_unlock(&session->mutex);
             if (active_found) break;
         }
-        pthread_mutex_unlock(&daemon_context->sessions_mutex);
+        pthread_mutex_unlock(&daemon_context->sessions.mutex);
         if (!active_found) return TRUE;
         usleep(10000);
     }
@@ -435,10 +435,10 @@ int aid_io_listener_add(DaemonContext *daemon_context, const char *type, const c
     if (!daemon_context || !type || !name || !endpoint || !*endpoint ||
         !valid_runtime_listener_name(name)) return -1;
 
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
-    if (daemon_context->listener_count >= daemon_context->runtime.max_listeners ||
-        daemon_context->listener_count >= AID_MAX_LISTENERS || find_listener(daemon_context, name)) {
-        pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
+    if (daemon_context->listeners.count >= daemon_context->runtime.max_listeners ||
+        daemon_context->listeners.count >= AID_MAX_LISTENERS || find_listener(daemon_context, name)) {
+        pthread_mutex_unlock(&daemon_context->listeners.mutex);
         return -1;
     }
 
@@ -446,7 +446,7 @@ int aid_io_listener_add(DaemonContext *daemon_context, const char *type, const c
     if (!strcasecmp(type, "udp")) io_type = AID_IO_UDP;
     else if (!strcasecmp(type, "unix")) io_type = AID_IO_UNIX;
     else if (!strcasecmp(type, "serial")) io_type = AID_IO_SERIAL;
-    else { pthread_mutex_unlock(&daemon_context->listeners_mutex); return -1; }
+    else { pthread_mutex_unlock(&daemon_context->listeners.mutex); return -1; }
 
     AidListener candidate;
     memset(&candidate, 0, sizeof(candidate));
@@ -485,52 +485,52 @@ int aid_io_listener_add(DaemonContext *daemon_context, const char *type, const c
         (io_type == AID_IO_SERIAL && !candidate.serial_device)) goto invalid_candidate;
 
     /* Publish only after validation, then open the endpoint in place. */
-    int slot = daemon_context->listener_count;
-    daemon_context->listeners[slot] = candidate;
-    daemon_context->listener_count++;
-    if (open_listener(daemon_context, &daemon_context->listeners[slot]) != 0) {
-        close_listener_endpoint(&daemon_context->listeners[slot]);
-        listener_release_fields(&daemon_context->listeners[slot]);
-        daemon_context->listener_count--;
-        pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    int slot = daemon_context->listeners.count;
+    daemon_context->listeners.entries[slot] = candidate;
+    daemon_context->listeners.count++;
+    if (open_listener(daemon_context, &daemon_context->listeners.entries[slot]) != 0) {
+        close_listener_endpoint(&daemon_context->listeners.entries[slot]);
+        listener_release_fields(&daemon_context->listeners.entries[slot]);
+        daemon_context->listeners.count--;
+        pthread_mutex_unlock(&daemon_context->listeners.mutex);
         return -2;
     }
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     return 0;
 
 invalid_candidate:
     listener_release_fields(&candidate);
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     return -1;
 }
 
 int aid_io_listener_stop(DaemonContext *daemon_context, const char *name)
 {
     if (!daemon_context || !name) return -1;
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
     AidListener *listener = find_listener(daemon_context, name);
-    if (!listener) { pthread_mutex_unlock(&daemon_context->listeners_mutex); return -1; }
-    int listener_index = (int)(listener - daemon_context->listeners);
+    if (!listener) { pthread_mutex_unlock(&daemon_context->listeners.mutex); return -1; }
+    int listener_index = (int)(listener - daemon_context->listeners.entries);
     if (listener->type == AID_IO_SERIAL) retire_serial_sessions(daemon_context, listener_index);
     close_listener_endpoint(listener);
     listener->enabled = FALSE;
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     return 0;
 }
 
 int aid_io_listener_reset(DaemonContext *daemon_context, const char *name)
 {
     if (!daemon_context || !name) return -1;
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
     AidListener *listener = find_listener(daemon_context, name);
-    if (!listener) { pthread_mutex_unlock(&daemon_context->listeners_mutex); return -1; }
-    int listener_index = (int)(listener - daemon_context->listeners);
+    if (!listener) { pthread_mutex_unlock(&daemon_context->listeners.mutex); return -1; }
+    int listener_index = (int)(listener - daemon_context->listeners.entries);
     if (listener->type == AID_IO_SERIAL) {
         retire_serial_sessions(daemon_context, listener_index);
         close_listener_endpoint(listener);
         listener->enabled = FALSE;
         if (!wait_for_serial_sessions(daemon_context, listener_index)) {
-            pthread_mutex_unlock(&daemon_context->listeners_mutex);
+            pthread_mutex_unlock(&daemon_context->listeners.mutex);
             return -2;
         }
     } else {
@@ -543,18 +543,18 @@ int aid_io_listener_reset(DaemonContext *daemon_context, const char *name)
     if (result != 0) {
         listener->opened = FALSE;
         listener->last_error = daemon_context->error.last_error ? strdup(daemon_context->error.last_error) : strdup("listener reset failed");
-        pthread_mutex_unlock(&daemon_context->listeners_mutex);
+        pthread_mutex_unlock(&daemon_context->listeners.mutex);
         return -2;
     }
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     return 0;
 }
 
 int aid_io_open(DaemonContext *daemon_context)
 {
     int opened_count = 0;
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (open_listener(daemon_context, listener) == 0) opened_count++;
         else {
             listener->opened = FALSE;
@@ -592,8 +592,8 @@ static int ensure_session_buffer(AidSession *session, size_t additional_bytes)
 static int enqueue_buffered_request(DaemonContext *daemon_context, AidSession *session, size_t request_length)
 {
     if (request_length == 0) return 0;
-    if (session->listener_index < 0 || session->listener_index >= daemon_context->listener_count) return -1;
-    AidListener *listener = &daemon_context->listeners[session->listener_index];
+    if (session->listener_index < 0 || session->listener_index >= daemon_context->listeners.count) return -1;
+    AidListener *listener = &daemon_context->listeners.entries[session->listener_index];
 
     char *request_payload = malloc(request_length + 1);
     if (!request_payload) return -1;
@@ -631,7 +631,7 @@ static int enqueue_buffered_request(DaemonContext *daemon_context, AidSession *s
 
 static int process_stream_input(DaemonContext *daemon_context, AidSession *session, gboolean end_of_stream)
 {
-    AidListener *listener = &daemon_context->listeners[session->listener_index];
+    AidListener *listener = &daemon_context->listeners.entries[session->listener_index];
     gchar *decoded_terminator = decode_terminator(listener->terminator);
     if (!decoded_terminator) return -1;
     size_t terminator_length = strlen(decoded_terminator);
@@ -671,7 +671,7 @@ static int read_session_stream(DaemonContext *daemon_context, AidSession *sessio
 {
     char read_buffer[65536];
     int file_descriptor = session->client_fd;
-    AidListener *listener = &daemon_context->listeners[session->listener_index];
+    AidListener *listener = &daemon_context->listeners.entries[session->listener_index];
     gboolean end_of_stream = FALSE;
     for (;;) {
         ssize_t bytes_read = read(file_descriptor, read_buffer, sizeof(read_buffer));
@@ -770,9 +770,9 @@ static int service_udp(DaemonContext *daemon_context, AidListener *listener, int
 static AidSession *find_serial_session(DaemonContext *daemon_context, int listener_index)
 {
     AidSession *found_session = NULL;
-    pthread_mutex_lock(&daemon_context->sessions_mutex);
+    pthread_mutex_lock(&daemon_context->sessions.mutex);
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         gboolean matches = session->active && session->transport_type == AID_IO_SERIAL &&
                            session->listener_index == listener_index;
@@ -782,7 +782,7 @@ static AidSession *find_serial_session(DaemonContext *daemon_context, int listen
             break;
         }
     }
-    pthread_mutex_unlock(&daemon_context->sessions_mutex);
+    pthread_mutex_unlock(&daemon_context->sessions.mutex);
     return found_session;
 }
 
@@ -793,8 +793,8 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
     AidSession *descriptor_session[AID_MAX_LISTENERS + AID_MAX_SESSIONS + 1];
     nfds_t descriptor_count = 0;
 
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (!listener->opened || listener->fd < 0) continue;
         poll_descriptors[descriptor_count].fd = listener->fd;
         poll_descriptors[descriptor_count].events = POLLIN | POLLERR | POLLHUP;
@@ -804,9 +804,9 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
         descriptor_count++;
     }
 
-    pthread_mutex_lock(&daemon_context->sessions_mutex);
+    pthread_mutex_lock(&daemon_context->sessions.mutex);
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         gboolean active_unix_session = session->active && session->transport_type == AID_IO_UNIX && session->client_fd >= 0;
         int client_fd = session->client_fd;
@@ -820,14 +820,14 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
         descriptor_session[descriptor_count] = session;
         descriptor_count++;
     }
-    pthread_mutex_unlock(&daemon_context->sessions_mutex);
+    pthread_mutex_unlock(&daemon_context->sessions.mutex);
 
     /* Do not hold listeners_mutex during a blocking wait. Session workers
      * need this mutex to send responses to clients. Reacquire it before
      * inspecting listener state or processing ready descriptors. */
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     int poll_result = poll(poll_descriptors, descriptor_count, timeout_ms);
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
     if (poll_result < 0) return errno == EINTR ? 0 : -1;
     if (poll_result == 0) return 0;
 
@@ -848,7 +848,7 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
             continue;
         }
 
-        AidListener *listener = &daemon_context->listeners[listener_index];
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (!listener->opened || listener->fd < 0 || listener->fd != poll_descriptors[descriptor_index].fd) continue;
         if (events & (POLLERR | POLLHUP)) {
             AID_WARN(daemon_context, "LISTENER", "listener='%s' reported poll error/hangup", listener->name);
@@ -881,9 +881,9 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
 int aid_io_service(DaemonContext *daemon_context, int timeout_ms)
 {
     if (!daemon_context) return -1;
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
     int result = aid_io_service_locked(daemon_context, timeout_ms);
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     return result;
 }
 
@@ -913,8 +913,8 @@ static int write_all_nonblocking(int file_descriptor, const char *data, size_t d
 static int aid_io_send_session_locked(DaemonContext *daemon_context, AidSession *session, const char *response)
 {
     if (!daemon_context || !session || !response || session->listener_index < 0 ||
-        session->listener_index >= daemon_context->listener_count) return -1;
-    AidListener *listener = &daemon_context->listeners[session->listener_index];
+        session->listener_index >= daemon_context->listeners.count) return -1;
+    AidListener *listener = &daemon_context->listeners.entries[session->listener_index];
     char *encrypted_response = NULL;
     const char *wire_response = response;
     if (listener->encryption_enabled) {
@@ -958,22 +958,22 @@ static int aid_io_send_session_locked(DaemonContext *daemon_context, AidSession 
 int aid_io_send_session(DaemonContext *daemon_context, AidSession *session, const char *response)
 {
     if (!daemon_context) return -1;
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
     int result = aid_io_send_session_locked(daemon_context, session, response);
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
     return result;
 }
 
 void aid_io_close(DaemonContext *daemon_context)
 {
     if (!daemon_context) return;
-    pthread_mutex_lock(&daemon_context->listeners_mutex);
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    pthread_mutex_lock(&daemon_context->listeners.mutex);
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (listener->fd >= 0) close(listener->fd);
         listener->fd = -1;
         listener->opened = FALSE;
         if (listener->type == AID_IO_UNIX && listener->unix_path) unlink(listener->unix_path);
     }
-    pthread_mutex_unlock(&daemon_context->listeners_mutex);
+    pthread_mutex_unlock(&daemon_context->listeners.mutex);
 }

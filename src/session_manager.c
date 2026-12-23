@@ -125,26 +125,26 @@ static void update_global_retry_count(DaemonContext *daemon_context, guint64 ret
 
 static gboolean acquire_ai_worker_slot(DaemonContext *daemon_context)
 {
-    pthread_mutex_lock(&daemon_context->ai_workers_mutex);
-    while (daemon_context->active_ai_workers >= daemon_context->runtime.max_ai_workers &&
+    pthread_mutex_lock(&daemon_context->flow_control.mutex);
+    while (daemon_context->flow_control.active_ai_workers >= daemon_context->runtime.max_ai_workers &&
            daemon_context->runtime.running) {
-        pthread_cond_wait(&daemon_context->ai_workers_condition, &daemon_context->ai_workers_mutex);
+        pthread_cond_wait(&daemon_context->flow_control.condition, &daemon_context->flow_control.mutex);
     }
     if (!daemon_context->runtime.running) {
-        pthread_mutex_unlock(&daemon_context->ai_workers_mutex);
+        pthread_mutex_unlock(&daemon_context->flow_control.mutex);
         return FALSE;
     }
-    daemon_context->active_ai_workers++;
-    pthread_mutex_unlock(&daemon_context->ai_workers_mutex);
+    daemon_context->flow_control.active_ai_workers++;
+    pthread_mutex_unlock(&daemon_context->flow_control.mutex);
     return TRUE;
 }
 
 static void release_ai_worker_slot(DaemonContext *daemon_context)
 {
-    pthread_mutex_lock(&daemon_context->ai_workers_mutex);
-    if (daemon_context->active_ai_workers > 0) daemon_context->active_ai_workers--;
-    pthread_cond_signal(&daemon_context->ai_workers_condition);
-    pthread_mutex_unlock(&daemon_context->ai_workers_mutex);
+    pthread_mutex_lock(&daemon_context->flow_control.mutex);
+    if (daemon_context->flow_control.active_ai_workers > 0) daemon_context->flow_control.active_ai_workers--;
+    pthread_cond_signal(&daemon_context->flow_control.condition);
+    pthread_mutex_unlock(&daemon_context->flow_control.mutex);
 }
 
 static void *session_worker(void *argument)
@@ -353,7 +353,7 @@ const char *aid_session_transport_name(AidIoType transport_type)
 static AidSession *find_free_session(DaemonContext *daemon_context)
 {
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         gboolean session_is_active;
         gboolean worker_thread_started;
         pthread_t worker_thread;
@@ -382,9 +382,9 @@ AidSession *aid_session_find_udp(DaemonContext *daemon_context,
                                  int listener_index)
 {
     AidSession *found_session = NULL;
-    pthread_mutex_lock(&daemon_context->sessions_mutex);
+    pthread_mutex_lock(&daemon_context->sessions.mutex);
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         gboolean matches = session->active && session->transport_type == AID_IO_UDP &&
                            session->listener_index == listener_index && session->udp_peer_len == peer_length &&
@@ -392,7 +392,7 @@ AidSession *aid_session_find_udp(DaemonContext *daemon_context,
         pthread_mutex_unlock(&session->mutex);
         if (matches) { found_session = session; break; }
     }
-    pthread_mutex_unlock(&daemon_context->sessions_mutex);
+    pthread_mutex_unlock(&daemon_context->sessions.mutex);
     return found_session;
 }
 
@@ -403,10 +403,10 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
                                socklen_t peer_length,
                                int listener_index)
 {
-    pthread_mutex_lock(&daemon_context->sessions_mutex);
+    pthread_mutex_lock(&daemon_context->sessions.mutex);
     AidSession *session = find_free_session(daemon_context);
     if (!session) {
-        pthread_mutex_unlock(&daemon_context->sessions_mutex);
+        pthread_mutex_unlock(&daemon_context->sessions.mutex);
         AID_WARN(daemon_context, "SESSION", "maximum sessions reached (%d)", daemon_context->runtime.max_sessions);
         return NULL;
     }
@@ -418,7 +418,7 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
     session->thread_started = FALSE;
     session->connection_open = TRUE;
     session->input_closed = FALSE;
-    session->session_id = ++daemon_context->next_session_id;
+    session->session_id = ++daemon_context->sessions.next_session_id;
     session->next_request_id = 0;
     session->transport_type = transport_type;
     session->listener_index = listener_index;
@@ -453,13 +453,13 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
         pthread_mutex_lock(&daemon_context->stats.mutex);
         if (daemon_context->stats.active_sessions > 0) daemon_context->stats.active_sessions--;
         pthread_mutex_unlock(&daemon_context->stats.mutex);
-        pthread_mutex_unlock(&daemon_context->sessions_mutex);
+        pthread_mutex_unlock(&daemon_context->sessions.mutex);
         return NULL;
     }
     session->thread_started = TRUE;
     pthread_mutex_unlock(&session->mutex);
 
-    pthread_mutex_unlock(&daemon_context->sessions_mutex);
+    pthread_mutex_unlock(&daemon_context->sessions.mutex);
 
     AID_INFO(daemon_context, "SESSION", "created session=%llu transport=%s",
              (unsigned long long)session->session_id,
@@ -539,7 +539,7 @@ void aid_session_manager_start(DaemonContext *daemon_context)
 void aid_session_manager_wait(DaemonContext *daemon_context)
 {
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         gboolean worker_thread_started = session->thread_started;
         pthread_t worker_thread = session->thread;
@@ -555,11 +555,11 @@ void aid_session_manager_wait(DaemonContext *daemon_context)
 
 void aid_session_manager_stop(DaemonContext *daemon_context)
 {
-    pthread_mutex_lock(&daemon_context->ai_workers_mutex);
-    pthread_cond_broadcast(&daemon_context->ai_workers_condition);
-    pthread_mutex_unlock(&daemon_context->ai_workers_mutex);
+    pthread_mutex_lock(&daemon_context->flow_control.mutex);
+    pthread_cond_broadcast(&daemon_context->flow_control.condition);
+    pthread_mutex_unlock(&daemon_context->flow_control.mutex);
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         session->stopping = TRUE;
         pthread_cond_signal(&session->condition);

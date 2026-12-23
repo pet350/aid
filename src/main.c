@@ -22,7 +22,7 @@
 #include "logging.h"
 #include "plugin_manager.h"
 
-const char *const AID_VERSION = "0.4.9-plugin-dev3";
+const char *const AID_VERSION = "0.4.9-plugin-dev3a";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -105,9 +105,9 @@ int main(int argc, char **argv)
     }
 
     gboolean encrypted_listener_requires_key = FALSE;
-    for (int listener_index = 0; listener_index < daemon_context.listener_count; listener_index++) {
-        if (daemon_context.listeners[listener_index].enabled &&
-            daemon_context.listeners[listener_index].encryption_enabled) {
+    for (int listener_index = 0; listener_index < daemon_context.listeners.count; listener_index++) {
+        if (daemon_context.listeners.entries[listener_index].enabled &&
+            daemon_context.listeners.entries[listener_index].encryption_enabled) {
             encrypted_listener_requires_key = TRUE;
             break;
         }
@@ -130,7 +130,7 @@ int main(int argc, char **argv)
              AID_VERSION,
              daemon_context.provider.provider,
              daemon_context.provider.model,
-             daemon_context.listener_count,
+             daemon_context.listeners.count,
              daemon_context.runtime.max_sessions,
              daemon_context.runtime.max_ai_workers,
              daemon_context.runtime.max_queued_requests,

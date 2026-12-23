@@ -55,13 +55,13 @@ static gboolean valid_listener_name(const char *name)
 
 static AidListener *config_listener(DaemonContext *daemon_context, const char *name)
 {
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         if (listener->name && !strcmp(listener->name, name)) return listener;
     }
-    if (daemon_context->listener_count >= AID_MAX_LISTENERS) return NULL;
+    if (daemon_context->listeners.count >= AID_MAX_LISTENERS) return NULL;
 
-    AidListener *listener = &daemon_context->listeners[daemon_context->listener_count++];
+    AidListener *listener = &daemon_context->listeners.entries[daemon_context->listeners.count++];
     memset(listener, 0, sizeof(*listener));
     listener->initialized = TRUE;
     listener->enabled = TRUE;
@@ -250,9 +250,9 @@ int aid_config_finalize(DaemonContext *dc)
         daemon_context_error(dc, "max_listeners must be between 1 and %d", AID_MAX_LISTENERS);
         return -1;
     }
-    if (dc->listener_count > dc->runtime.max_listeners) {
+    if (dc->listeners.count > dc->runtime.max_listeners) {
         daemon_context_error(dc, "configured listeners (%d) exceeds max_listeners (%d)",
-                             dc->listener_count, dc->runtime.max_listeners);
+                             dc->listeners.count, dc->runtime.max_listeners);
         return -1;
     }
     const char *api_key_env=getenv("AID_API_KEY");
@@ -297,9 +297,9 @@ void aid_config_dump(const DaemonContext *dc)
     printf("io.serial_stop_bits=%d\n",dc->io.stop_bits);
     printf("io.serial_parity=%c\n",dc->io.parity);
     printf("io.encryption=%s\n",dc->security.enabled?"enabled":"disabled");
-    printf("listeners.count=%d\n", dc->listener_count);
-    for (int listener_index = 0; listener_index < dc->listener_count; listener_index++) {
-        const AidListener *listener = &dc->listeners[listener_index];
+    printf("listeners.count=%d\n", dc->listeners.count);
+    for (int listener_index = 0; listener_index < dc->listeners.count; listener_index++) {
+        const AidListener *listener = &dc->listeners.entries[listener_index];
         const char *listener_type = listener->type == AID_IO_UNIX ? "unix" : listener->type == AID_IO_SERIAL ? "serial" : "udp";
         printf("listener.%s.type=%s\n", listener->name ? listener->name : "", listener_type);
         printf("listener.%s.enabled=%s\n", listener->name ? listener->name : "", listener->enabled ? "true" : "false");

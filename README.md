@@ -1,6 +1,6 @@
 # Plugin development checkpoint
 
-See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev3
+See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev3a
 plugin ABI, setup, tests and release status. The original documentation
 below describes the inherited daemon features.
 

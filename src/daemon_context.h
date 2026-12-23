@@ -269,6 +269,29 @@ typedef struct {
     AidPlugin entries[AID_MAX_PLUGINS];
 } AidPluginContext;
 
+/* Registry lock protects slot allocation/reuse and session IDs.
+ * Individual session state remains protected by each session's mutex. */
+typedef struct {
+    pthread_mutex_t mutex;
+    guint64 next_session_id;
+    AidSession entries[AID_MAX_SESSIONS];
+} AidSessionRegistry;
+
+/* Retain the recursive listener lock used by the I/O lifecycle helpers. */
+typedef struct {
+    pthread_mutex_t mutex;
+    gint count;
+    AidListener entries[AID_MAX_LISTENERS];
+} AidListenerRegistry;
+
+/* Shared provider and plugin admission budget. The condition is paired
+ * with this mutex; callbacks run after releasing it. */
+typedef struct {
+    pthread_mutex_t mutex;
+    pthread_cond_t condition;
+    gint active_ai_workers;
+} AidFlowControl;
+
 struct DaemonContext {
     AidRuntime runtime;
     AidLogging logging;
@@ -283,16 +306,9 @@ struct DaemonContext {
     AidLdapContext ldap;
     AidPluginContext plugins;
 
-    AidSession sessions[AID_MAX_SESSIONS];
-    AidListener listeners[AID_MAX_LISTENERS];
-    gint listener_count;
-    guint64 next_session_id;
-    gint active_ai_workers;
-    pthread_mutex_t sessions_mutex;
-    pthread_mutex_t listeners_mutex;
-    pthread_mutex_t log_mutex;
-    pthread_mutex_t ai_workers_mutex;
-    pthread_cond_t ai_workers_condition;
+    AidSessionRegistry sessions;
+    AidListenerRegistry listeners;
+    AidFlowControl flow_control;
 };
 
 

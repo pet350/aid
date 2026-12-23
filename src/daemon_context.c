@@ -21,18 +21,17 @@ void daemon_context_init(DaemonContext *daemon_context)
 {
     memset(daemon_context, 0, sizeof(*daemon_context));
 
-    pthread_mutex_init(&daemon_context->sessions_mutex, NULL);
+    pthread_mutex_init(&daemon_context->sessions.mutex, NULL);
     pthread_mutex_init(&daemon_context->plugins.mutex, NULL);
     daemon_context->plugins.directory = strdup(AID_PLUGIN_DIR);
     pthread_mutexattr_t listener_mutex_attributes;
     pthread_mutexattr_init(&listener_mutex_attributes);
     pthread_mutexattr_settype(&listener_mutex_attributes, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&daemon_context->listeners_mutex, &listener_mutex_attributes);
+    pthread_mutex_init(&daemon_context->listeners.mutex, &listener_mutex_attributes);
     pthread_mutexattr_destroy(&listener_mutex_attributes);
     pthread_mutex_init(&daemon_context->stats.mutex, NULL);
-    pthread_mutex_init(&daemon_context->log_mutex, NULL);
-    pthread_mutex_init(&daemon_context->ai_workers_mutex, NULL);
-    pthread_cond_init(&daemon_context->ai_workers_condition, NULL);
+    pthread_mutex_init(&daemon_context->flow_control.mutex, NULL);
+    pthread_cond_init(&daemon_context->flow_control.condition, NULL);
 
     daemon_context->runtime.initialized = TRUE;
     atomic_init(&daemon_context->runtime.running, TRUE);
@@ -75,7 +74,7 @@ void daemon_context_init(DaemonContext *daemon_context)
     daemon_context->io.fd = -1;
 
     for (size_t session_index = 0; session_index < AID_MAX_SESSIONS; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         memset(session, 0, sizeof(*session));
         session->client_fd = -1;
         session->listener_index = -1;
@@ -104,7 +103,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     daemon_context->runtime.running = FALSE;
 
     for (size_t session_index = 0; session_index < AID_MAX_SESSIONS; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         session->stopping = TRUE;
         pthread_cond_signal(&session->condition);
@@ -112,7 +111,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     }
 
     for (size_t session_index = 0; session_index < AID_MAX_SESSIONS; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
         gboolean worker_thread_started = session->thread_started;
         pthread_t worker_thread = session->thread;
@@ -126,7 +125,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     }
 
     for (size_t session_index = 0; session_index < AID_MAX_SESSIONS; session_index++) {
-        AidSession *session = &daemon_context->sessions[session_index];
+        AidSession *session = &daemon_context->sessions.entries[session_index];
         free_requests(session);
         free(session->input_buffer);
         free(session->conversation);
@@ -160,7 +159,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     free(daemon_context->error.last_error);
 
     for (int listener_index = 0; listener_index < AID_MAX_LISTENERS; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         free(listener->name);
         free(listener->unix_path);
         free(listener->bind_address);
@@ -170,12 +169,11 @@ void daemon_context_free(DaemonContext *daemon_context)
         free(listener->last_error);
     }
 
-    pthread_cond_destroy(&daemon_context->ai_workers_condition);
-    pthread_mutex_destroy(&daemon_context->ai_workers_mutex);
-    pthread_mutex_destroy(&daemon_context->log_mutex);
+    pthread_cond_destroy(&daemon_context->flow_control.condition);
+    pthread_mutex_destroy(&daemon_context->flow_control.mutex);
     pthread_mutex_destroy(&daemon_context->stats.mutex);
-    pthread_mutex_destroy(&daemon_context->listeners_mutex);
-    pthread_mutex_destroy(&daemon_context->sessions_mutex);
+    pthread_mutex_destroy(&daemon_context->listeners.mutex);
+    pthread_mutex_destroy(&daemon_context->sessions.mutex);
 }
 
 void daemon_context_error(DaemonContext *daemon_context, const char *format, ...)

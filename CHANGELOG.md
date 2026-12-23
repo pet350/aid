@@ -1,3 +1,14 @@
+## 0.4.9-plugin-dev3a (maintenance checkpoint)
+
+- Group the session and listener arrays, counters, and registry locks into
+  AidSessionRegistry and AidListenerRegistry within DaemonContext.
+- Move worker admission accounting, mutex and condition into AidFlowControl.
+  Preserve the existing worker model, limits and recursive listener mutex.
+- Remove unused root log_mutex; keep the existing process-wide logging lock.
+- Add regression coverage for a shared single-worker budget and runtime
+  UDP listener add/stop/reset. Plugin ABI, configuration and wire formats
+  are unchanged. LDAP and additional provider tool calling remain pending.
+
 ## 0.4.9-plugin-dev3 (development checkpoint)
 
 - Test harness compatibility with Python 3.6: standard-library threaded HTTP

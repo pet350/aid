@@ -395,8 +395,8 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
     } else if (!strcmp(command, "/status")) {
         gboolean any_encrypted_listener = FALSE;
         gboolean any_plaintext_listener = FALSE;
-        for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-            AidListener *listener = &daemon_context->listeners[listener_index];
+        for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+            AidListener *listener = &daemon_context->listeners.entries[listener_index];
             if (!listener->enabled) continue;
             if (listener->encryption_enabled) any_encrypted_listener = TRUE;
             else any_plaintext_listener = TRUE;
@@ -412,7 +412,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         pthread_mutex_unlock(&daemon_context->stats.mutex);
         response = command_response("AID %s\nProvider: %s\nModel: %s\nEncryption: %s\nListeners: %d\nSessions: %llu/%d\nRequests: %llu\nActive sessions: %llu\nRetry: %s (%d retries, %d sec)\n%s",
                                     AID_VERSION, daemon_context->provider.provider, daemon_context->provider.model,
-                                    encryption_status, daemon_context->listener_count,
+                                    encryption_status, daemon_context->listeners.count,
                                     (unsigned long long)active_sessions,
                                     daemon_context->runtime.max_sessions,
                                     (unsigned long long)requests_received,
@@ -442,7 +442,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         char buffer[8192]; size_t used = 0;
         used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "AID Sessions\nID  Transport  State  Privilege\n");
         for (int index = 0; index < daemon_context->runtime.max_sessions && used + 128 < sizeof(buffer); index++) {
-            AidSession *other = &daemon_context->sessions[index];
+            AidSession *other = &daemon_context->sessions.entries[index];
             pthread_mutex_lock(&other->mutex);
             if (other->active) {
                 used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "%llu  %-9s  %-5s  %s\n",
@@ -458,8 +458,8 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         size_t used = 0;
         used += (size_t)snprintf(buffer + used, sizeof(buffer) - used,
                                 "AID listeners\nID/NAME                  TYPE    ENDPOINT                         STATUS  ENCRYPTION\n");
-        for (int listener_index = 0; listener_index < daemon_context->listener_count && used + 256 < sizeof(buffer); listener_index++) {
-            AidListener *listener = &daemon_context->listeners[listener_index];
+        for (int listener_index = 0; listener_index < daemon_context->listeners.count && used + 256 < sizeof(buffer); listener_index++) {
+            AidListener *listener = &daemon_context->listeners.entries[listener_index];
             char endpoint[256];
             const char *type_name = listener->type == AID_IO_UNIX ? "unix" : listener->type == AID_IO_SERIAL ? "serial" : "udp";
             if (listener->type == AID_IO_UDP)

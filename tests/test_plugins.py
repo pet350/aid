@@ -19,11 +19,19 @@ example_path = pathlib.Path(sys.argv[3]).resolve()
 encrypted_helper = pathlib.Path(sys.argv[4]).resolve()
 
 provider_prompts = []
+provider_entered = threading.Event()
+provider_release = threading.Event()
 
 class MockProvider(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        provider_prompts.append(body["messages"][-1]["content"])
+        prompt = body["messages"][-1]["content"]
+        provider_prompts.append(prompt)
+        if "hold provider slot" in prompt:
+            provider_entered.set()
+            if not provider_release.wait(8):
+                self.send_error(503, "test provider gate timed out")
+                return
         response = json.dumps({"choices": [{"message": {"content": "mock provider reply"}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -69,6 +77,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), MockProvider) as provider, \
         universal_newlines=True).strip()
     config = root / "aid.conf"
     configuration = f"""foreground=true
+max_ai_workers=1
 provider=GPT
 model=test
 provider_base_url=http://127.0.0.1:{provider.server_port}/v1
@@ -151,6 +160,52 @@ encryption=false
                 assert len(provider_prompts) == 1 and "ordinary AI question" in provider_prompts[0]
                 assert "hello from AID" not in provider_prompts[0]
                 print("PLUGIN_PROVIDER_SEPARATION=PASS")
+                # A provider request occupies the single shared worker slot.
+                # A plugin on another session must wait for that same slot,
+                # while local administration remains responsive.
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as queued:
+                    queued.settimeout(8)
+                    queued.connect(("127.0.0.1", udp_port))
+                    request(queued, "/session", "Session")
+                    user.send(b"hold provider slot")
+                    try:
+                        assert provider_entered.wait(5), "provider never entered"
+                        queued.send(b"/slow-test")
+                        deadline = time.monotonic() + 0.5
+                        while time.monotonic() < deadline:
+                            status = request(admin, "/plugins status", "fixture")
+                            assert any("fixture" in line and "active=0" in line
+                                       for line in status.splitlines()), status
+                            time.sleep(0.05)
+                    finally:
+                        provider_release.set()
+                    assert b"mock provider reply" in user.recv(65535)
+                    assert b"slow plugin finished" in queued.recv(65535)
+                print("SHARED_PROVIDER_PLUGIN_WORKER_LIMIT=PASS")
+
+                # Exercise a listener registry entry created after startup.
+                runtime_port = port()
+                while runtime_port in (udp_port, encrypted_port):
+                    runtime_port = port()
+                request(admin, f"/listeners add udp runtime-added {runtime_port} 127.0.0.1",
+                        "added and started")
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as runtime_client:
+                    runtime_client.settimeout(8)
+                    runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
+                    assert b"AID 0.4.9" in runtime_client.recv(65535)
+                    request(admin, "/listeners stop runtime-added", "stopped")
+                    runtime_client.settimeout(0.4)
+                    runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
+                    try:
+                        runtime_client.recv(65535)
+                        raise AssertionError("stopped listener still responded")
+                    except socket.timeout:
+                        pass
+                    request(admin, "/listeners reset runtime-added", "reset and started")
+                    runtime_client.settimeout(8)
+                    runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
+                    assert b"AID 0.4.9" in runtime_client.recv(65535)
+                print("RUNTIME_UDP_LISTENER_REGISTRY=PASS")
                 if not skip_unix:
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
                         stream.settimeout(8)

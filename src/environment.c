@@ -82,8 +82,8 @@ int aid_environment_apply(DaemonContext *daemon_context)
         daemon_context_error(daemon_context,"AID_MAX_LISTENERS must be between 1 and %d",AID_MAX_LISTENERS);
         return -1;
     }
-    if (daemon_context->listener_count > daemon_context->runtime.max_listeners) {
-        daemon_context_error(daemon_context,"configured listeners (%d) exceeds AID_MAX_LISTENERS (%d)",daemon_context->listener_count,daemon_context->runtime.max_listeners);
+    if (daemon_context->listeners.count > daemon_context->runtime.max_listeners) {
+        daemon_context_error(daemon_context,"configured listeners (%d) exceeds AID_MAX_LISTENERS (%d)",daemon_context->listeners.count,daemon_context->runtime.max_listeners);
         return -1;
     }
     if (daemon_context->runtime.session_history_max < 1024 || daemon_context->runtime.session_history_max > AID_SESSION_BUFFER_MAX) {
@@ -138,8 +138,8 @@ int aid_environment_apply(DaemonContext *daemon_context)
     replace_string_environment(&daemon_context->files.pid_file,"AID_PID_FILE");
     replace_string_environment(&daemon_context->files.log_file,"AID_LOG_FILE");
 
-    for (int listener_index = 0; listener_index < daemon_context->listener_count; listener_index++) {
-        AidListener *listener = &daemon_context->listeners[listener_index];
+    for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
+        AidListener *listener = &daemon_context->listeners.entries[listener_index];
         char prefix[160];
         size_t prefix_length = 0;
         prefix_length += (size_t)snprintf(prefix + prefix_length, sizeof(prefix) - prefix_length, "AID_LISTENER_");

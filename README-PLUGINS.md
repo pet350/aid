@@ -1,7 +1,22 @@
-# AID 0.4.9-plugin-dev3
+# AID 0.4.9-plugin-dev3a
 
 Development checkpoint derived from the 0.4.9 runtime-logging source archive.
 The official 0.5.0 release remains reserved for completed LDAP authentication.
+
+## DaemonContext ownership (dev3a)
+
+The session registry owns its entries, allocation lock and sequence ID.
+The listener registry owns its entries, count and recursive lifecycle lock.
+The flow_control subsystem owns the active worker count, mutex and condition.
+The runtime structure retains startup configuration and process state. Each
+session retains its own mutex and condition, and the plugin registry retains
+its own mutex. Logging uses the existing single process-wide lock; the unused
+root log_mutex has been removed.
+
+Manual and AI-initiated plugin callbacks still execute synchronously on the
+current session's worker, sharing the same configured worker limit. They
+execute without holding the flow-control, registry or listener locks.
+This is an internal layout refactor only; existing plugins need no rebuild.
 
 ## Build and install
 
@@ -303,15 +318,19 @@ make test-ai-tools
 The mock tests exercise actual UDP dispatch, Gemini calls, function IDs and
 thought signatures, multiple calls, invalid arguments, disabled and privileged
 tools, call budget, upstream failure and ordinary/manual fallback. Real Gemini
-automatic tool calling remains to be tested on the development VM or Jakku.
+automatic tool calling was verified on Jakku with weather 0.2.0 in dev3.
+The dev3a refactor is covered by local mock regressions; repeat the live
+integration and UNIX/serial tests on the target system.
 
 ## Roadmap
 
 1. Native module foundation and weather direct commands: tested on Jakku.
-2. Gemini automatic tool calling: implemented in dev3; live validation pending.
-3. OpenAI-compatible tool adapter using the same registry.
-4. Maps, recipes and other independent modules.
-5. Complete LDAP authentication before official 0.5.0.
+2. Gemini automatic tool calling: verified on Jakku in dev3.
+3. DaemonContext and worker-flow ownership cleanup: dev3a.
+4. OpenAI-compatible tool adapter using the same registry.
+5. Return to LDAP authentication and validate the optional worker, group
+   membership and privilege transition before official 0.5.0.
+6. Maps, recipes, plugin-specific configuration and other independent modules.
 
 Live unloading, full rolling history redesign and LDAP authentication remain
 outside this checkpoint.
