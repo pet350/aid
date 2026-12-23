@@ -33,13 +33,13 @@ WEATHER_PKGS = libcurl json-c
 plugins: plugins/example/example.so plugin-weather
 plugin-weather: plugins/weather/weather.so
 plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
-	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
 install-weather-plugin: plugin-weather
 	install -Dm755 plugins/weather/weather.so $(DESTDIR)$(PLUGIN_DIR)/weather.so
 
 test-weather: plugin-weather
 	mkdir -p tests/build
-	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -DAID_WEATHER_TEST -o tests/build/weather-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_WEATHER_TEST -o tests/build/weather-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
 	python3 tests/test_weather.py tests/build/weather-test.so plugins/weather/weather.so $(WEATHER_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<

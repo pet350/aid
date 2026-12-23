@@ -1,4 +1,4 @@
-# AID weather plugin 0.1.0
+# AID weather plugin 0.1.1
 
 A native, optional C module for ABI 1. It uses Open-Meteo's geocoding and
 forecast APIs directly, independent of the configured AID AI provider. It
@@ -21,8 +21,8 @@ Use the PREFIX/PLUGIN_DIR appropriate for your existing installation. This
 builds and installs only weather.so; no daemon rebuild is necessary if the
 previous ABI 1 plugin checkpoint is already installed. If upgrading the daemon
 itself, use the normal build/install procedure in README-PLUGINS.md. Both
-plugins and the daemon use libcurl and json-c (version 0.14 or newer for the
-weather parser). No additional core packages are introduced.
+plugins and the daemon use libcurl and json-c (0.13.1 and newer; the parser selects the legacy offset API
+automatically with older headers). No additional core packages are introduced.
 
 The global section of /etc/aid/aid.conf, before the first listener block, must
 already contain:
@@ -124,11 +124,11 @@ callbacks. With plugin support compiled in, it also starts the real daemon
 against the mock API and checks /help, /plugins, and UDP command dispatch.
 No provider API key or external weather request is needed.
 
-Tested in the development environment against the installed json-c runtime
-using temporary local declarations, because json-c development headers were
-unavailable. Those declarations are not part of the project. Build normally
-with your system development headers. The real Open-Meteo HTTPS endpoint has
-not been exercised by the automated test.
+Version 0.1.1 was built with warnings treated as errors against upstream
+0.13.1 and 0.16 headers. Both parser branches passed the mock weather suite
+against the installed 0.16 runtime. The older runtime itself remains to be
+verified on the target system. Normal builds use system development headers.
+The real Open-Meteo HTTPS endpoint has not been exercised by the automated test.
 
 ## Data sources and terms
 

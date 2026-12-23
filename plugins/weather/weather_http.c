@@ -1,6 +1,7 @@
 /* Bounded HTTP and JSON handling for the optional weather module. */
 #include "weather.h"
 #include <curl/curl.h>
+#include <json-c/json_c_version.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,7 +54,7 @@ struct json_object *weather_get_json(WeatherContext *context,
     curl_easy_setopt(request, CURLOPT_CONNECTTIMEOUT_MS, 4000L);
     curl_easy_setopt(request, CURLOPT_TIMEOUT_MS, 10000L);
     curl_easy_setopt(request, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(request, CURLOPT_USERAGENT, "AID-weather/0.1.0");
+    curl_easy_setopt(request, CURLOPT_USERAGENT, "AID-weather/" WEATHER_VERSION);
     curl_easy_setopt(request, CURLOPT_WRITEFUNCTION, receive_body);
     curl_easy_setopt(request, CURLOPT_WRITEDATA, &response);
 #ifdef AID_WEATHER_TEST
@@ -110,7 +111,13 @@ struct json_object *weather_get_json(WeatherContext *context,
         goto cleanup;
     }
     document = json_tokener_parse_ex(parser, response.data, (int)response.length);
+    /* json-c 0.14 introduced the accessor. Earlier releases expose
+     * the equivalent offset in the public tokener structure. */
+#if JSON_C_VERSION_NUM >= 0x000e00
     size_t consumed = json_tokener_get_parse_end(parser);
+#else
+    size_t consumed = (size_t)parser->char_offset;
+#endif
     while (consumed < response.length && isspace((unsigned char)response.data[consumed]))
         ++consumed;
     if (json_tokener_get_error(parser) != json_tokener_success ||

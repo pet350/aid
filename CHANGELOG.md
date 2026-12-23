@@ -1,5 +1,8 @@
 ## 0.4.9-plugin-dev2 (development checkpoint)
 
+- Weather plugin 0.1.1: restore compatibility with json-c 0.13 headers,
+  retain trailing-data checking and reject undefined symbols when linking.
+
 - Add optional weather.so 0.1.0 using ABI 1, Open-Meteo and existing libraries.
 - Register /weather with automatic help, city/region, ZIP and coordinate
   lookup, configurable units and 1-7 day forecasts.
