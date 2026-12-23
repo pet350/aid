@@ -13,7 +13,8 @@ import threading
 import time
 
 from test_weather import MockWeather, REQUESTS, REQUEST_LOCK
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http_compat import ThreadingHTTPServer
 
 DAEMON = Path(sys.argv[1]).resolve()
 WEATHER = Path(sys.argv[2]).resolve()
@@ -161,7 +162,7 @@ def daemon(mock_port, weather_port, enabled=True, provider="gemini"):
             port = reserve.getsockname()[1]
         password_hash = subprocess.check_output(
             [str(DAEMON.with_name("aid-keygen")), "--enable-password", "test-password"],
-            text=True).strip()
+            universal_newlines=True).strip()
         config = root / "aid.conf"
         config.write_text(f"""foreground=true
 provider={provider}

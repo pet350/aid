@@ -239,6 +239,11 @@ make test-ai-tools
 make test
 ```
 
+The Python test scripts target Python 3.6 or later and use only the standard
+library. They include a threaded HTTP server fallback for Python 3.6.
+Use `make PYTHON=python3.11 test` to select another installed interpreter.
+Python is not required to build or run the daemon or native plugins.
+
 Normal make test includes the existing encrypted UDP, serial, UNIX,
 listener-management and provider concurrency regressions. The new test uses
 a local mock provider and does not need a real API key or network service.

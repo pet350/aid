@@ -3,7 +3,8 @@
 import os
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http_compat import ThreadingHTTPServer
 import pathlib
 import shutil
 import socket
@@ -65,7 +66,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), MockProvider) as provider, \
         encrypted_port = port()
     password_hash = subprocess.check_output(
         [str(daemon_path.with_name("aid-keygen")), "--enable-password", "test-password"],
-        text=True).strip()
+        universal_newlines=True).strip()
     config = root / "aid.conf"
     configuration = f"""foreground=true
 provider=GPT

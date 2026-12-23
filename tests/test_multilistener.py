@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http_compat import ThreadingHTTPServer
 
 AID = os.path.abspath(os.sys.argv[1] if len(os.sys.argv) > 1 else "./aid")
 ENCRYPTED_CLIENT = os.path.abspath(os.sys.argv[2]) if len(os.sys.argv) > 2 else None
@@ -94,7 +95,7 @@ def main():
     unix_path = os.path.join(temporary_directory, "aid.sock")
     unix_path_2 = os.path.join(temporary_directory, "admin.sock")
     enable_hash = subprocess.check_output([os.path.join(os.path.dirname(AID), "aid-keygen"),
-                                           "--enable-password", "test-password"], text=True).strip()
+                                           "--enable-password", "test-password"], universal_newlines=True).strip()
     config_path = os.path.join(temporary_directory, "aid.conf")
     with open(config_path, "w", encoding="utf-8") as config_file:
         config_file.write(f"""foreground=true
@@ -186,7 +187,7 @@ response_terminator=\\n
     precedence_env["AID_LISTENER_UDP_A_PORT"] = str(ports[4])
     precedence = subprocess.run([AID, "--config", config_path,
                                  "--listener-override", f"udp-a.port={ports[3]}",
-                                 "--dump-config"], env=precedence_env, capture_output=True, text=True, timeout=5)
+                                 "--dump-config"], env=precedence_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
     assert precedence.returncode == 0, precedence.stderr
     assert f"listener.udp-a.endpoint=127.0.0.1:{ports[4]}" in precedence.stdout, precedence.stdout
     print("CONFIG_CLI_ENV_PRECEDENCE=PASS")
@@ -196,7 +197,7 @@ response_terminator=\\n
     with open(legacy_config, "w", encoding="utf-8") as legacy_file:
         legacy_file.write(f"io_type=udp\nudp_bind_address=127.0.0.1\nudp_port={ports[0]}\nmax_sessions=32\n")
     legacy_result = subprocess.run([AID, "--config", legacy_config, "--max-sessions", "4", "--dump-config"],
-                                   capture_output=True, text=True, timeout=5)
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
     assert legacy_result.returncode == 0, legacy_result.stderr
     assert "listeners.count=1" in legacy_result.stdout, legacy_result.stdout
     assert f"listener.default.endpoint=127.0.0.1:{ports[0]}" in legacy_result.stdout, legacy_result.stdout
@@ -204,7 +205,7 @@ response_terminator=\\n
     print("LEGACY_CONFIG_COMPATIBILITY=PASS")
 
     daemon = subprocess.Popen([AID, "--config", config_path], stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True)
+                              stderr=subprocess.STDOUT, universal_newlines=True)
     udp_a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -346,7 +347,7 @@ response_terminator=\\n
 
         # Legacy AID1 encrypted UDP framing and key behavior remain interoperable.
         if ENCRYPTED_CLIENT:
-            result = subprocess.run([ENCRYPTED_CLIENT, str(ports[2]), MASTER_KEY], capture_output=True, text=True, timeout=5)
+            result = subprocess.run([ENCRYPTED_CLIENT, str(ports[2]), MASTER_KEY], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
             if result.returncode != 0:
                 raise AssertionError(f"encrypted UDP helper failed: {result.stdout} {result.stderr}")
             print(result.stdout.strip())

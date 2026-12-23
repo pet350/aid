@@ -1,5 +1,8 @@
 ## 0.4.9-plugin-dev3 (development checkpoint)
 
+- Test harness compatibility with Python 3.6: standard-library threaded HTTP
+  fallback, portable subprocess options and configurable PYTHON in Makefile.
+
 - Add provider-independent, validated AI tool registry and Gemini
   generateContent function calling with ordered responses, preserved model
   metadata and per-conversation call budget.

@@ -1,5 +1,6 @@
 CC ?= gcc
 PREFIX ?= /usr/local
+PYTHON ?= python3
 WITH_PLUGINS ?= 1
 PLUGIN_DIR ?= $(PREFIX)/lib/aid/plugins
 PLUGIN_CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11
@@ -40,7 +41,7 @@ install-weather-plugin: plugin-weather
 test-weather: plugin-weather
 	mkdir -p tests/build
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_WEATHER_TEST -o tests/build/weather-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
-	python3 tests/test_weather.py tests/build/weather-test.so plugins/weather/weather.so $(WEATHER_DAEMON)
+	$(PYTHON) tests/test_weather.py tests/build/weather-test.so plugins/weather/weather.so $(WEATHER_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 install-example-plugin: plugins/example/example.so
@@ -60,12 +61,12 @@ test-plugins: $(TARGET) $(KEYGEN) plugins/example/example.so
 	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_ABI=999 -o tests/build/bad-abi.so tests/plugin_fixture.c
 	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -DFIXTURE_COMMAND='"/help"' -o tests/build/collision.so tests/plugin_fixture.c
 	$(CC) $(CFLAGS) -Isrc -o tests/build/encrypted-client tests/test_encrypted_udp.c src/crypto.o $(LDLIBS)
-	python3 tests/test_plugins.py ./$(TARGET) tests/build plugins/example/example.so tests/build/encrypted-client
+	$(PYTHON) tests/test_plugins.py ./$(TARGET) tests/build plugins/example/example.so tests/build/encrypted-client
 test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 	mkdir -p tests/build
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_WEATHER_TEST -o tests/build/weather-ai-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
-	python3 tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
+	$(PYTHON) tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
 test: test-plugins test-weather test-ai-tools
 endif
 
@@ -74,7 +75,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 	$(CC) $(CFLAGS) -Isrc -o /tmp/aid-test-transport tests/test_transport.c src/crypto.o $(LDLIBS)
 	/tmp/aid-test-transport
 	$(CC) $(CFLAGS) -Isrc -o /tmp/aid-test-encrypted-udp tests/test_encrypted_udp.c src/crypto.o $(LDLIBS)
-	python3 tests/test_multilistener.py ./$(TARGET) /tmp/aid-test-encrypted-udp
+	$(PYTHON) tests/test_multilistener.py ./$(TARGET) /tmp/aid-test-encrypted-udp
 	rm -f /tmp/aid-test-transport /tmp/aid-test-transport.d /tmp/aid-test-encrypted-udp /tmp/aid-test-encrypted-udp.d
 
 clean:

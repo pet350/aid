@@ -4,6 +4,7 @@ import concurrent.futures
 import ctypes as C
 import ctypes.util
 import http.server
+from http_compat import ThreadingHTTPServer
 import json
 import os
 import shutil
@@ -202,7 +203,7 @@ encryption=false
 def main():
     # The production module must not contain the test endpoint override.
     assert b"AID_WEATHER_TEST_PORT" not in Path(sys.argv[2]).read_bytes()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockWeather)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), MockWeather)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     os.environ["AID_WEATHER_TEST_PORT"] = str(server.server_port)
