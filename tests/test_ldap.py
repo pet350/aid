@@ -135,6 +135,9 @@ class Directory(socketserver.BaseRequestHandler):
                     _, attribute, comparison = unpack(comparison)
                     _, value, _ = unpack(comparison)
                     entries = []
+                    if MODE == "user-search-error" and base == USER_BASE:
+                        result(sock, identifier, 0x65, 32)
+                        continue
                     if base == USER_BASE:
                         assert attribute == b"uid"
                         if value in (b"alice", b"bob", b"slow"):
@@ -180,7 +183,7 @@ def free_port():
 
 
 @contextlib.contextmanager
-def daemon(root, directory, trusted=True, legacy=True):
+def daemon(root, directory, trusted=True, legacy=True, debug=False, expected_log=None):
     port, plain = free_port(), free_port()
     while plain == port:
         plain = free_port()
@@ -188,6 +191,7 @@ def daemon(root, directory, trusted=True, legacy=True):
     password_hash = subprocess.check_output([str(DAEMON.with_name("aid-keygen")),
                                             "--enable-password", "local-password"]).decode().strip()
     config.write_text("""foreground=true
+debug={}
 provider=gemini
 api_key=fixture
 provider_base_url=http://127.0.0.1:1/v1beta
@@ -218,7 +222,7 @@ type=udp
 bind=127.0.0.1
 port={}
 encryption=false
-""".format(KEY.decode(), password_hash, "ldap" if directory.starttls else "ldaps",
+""".format("true" if debug else "false", KEY.decode(), password_hash, "ldap" if directory.starttls else "ldaps",
            directory.server_address[1], root / ("cert.pem" if trusted else "wrong.pem"),
            "true" if legacy else "false", port, plain))
     environment = {k: v for k, v in os.environ.items() if not k.startswith("AID_")}
@@ -242,6 +246,8 @@ encryption=false
             assert "[REQ]" not in contents, contents
             assert "correct horse" not in contents and "lookup-secret" not in contents
             assert "authentication worker stopped" in contents
+            if expected_log:
+                assert expected_log in contents, contents
 
 
 def crypt(name, value):
@@ -313,13 +319,18 @@ def main():
             directory.starttls = False
             threading.Thread(target=directory.serve_forever, daemon=True).start()
             try:
-                with daemon(root, directory) as (port, plain), Client(port) as user, \
+                with daemon(root, directory, debug=True,
+                            expected_log="stage=user search failed: No such object (ldap_status=32)") as (port, plain), Client(port) as user, \
                      Client(port) as other, Client(plain, False) as plaintext:
                     plaintext.request("/enable", "requires a local UNIX")
                     plaintext.request("/enable local-password", "LDAP requires")
                     user.request(" /enable local-password ", "LDAP requires")
                     user.request("/auth password ignored", "No authentication")
                     user.login("alice", "correct horse", "Privileged mode enabled")
+                    user.request("/log status", "Logging level: DEBUG")
+                    user.request("/log level warn", "AID#")
+                    user.request("/log level default", "AID#")
+                    user.request("/log status", "Logging level: DEBUG")
                     user.request("/log level debug", "AID#")
                     other.request("/log level debug", "Insufficient privilege")
                     user.request("/disable", "AID>")
@@ -327,6 +338,8 @@ def main():
                     user.login("bob", "correct horse", "authentication failed")
                     user.login("duplicate", "correct horse", "authentication failed")
                     user.login("*)(uid=*)", "correct horse", "authentication failed")
+                    MODE = "user-search-error"
+                    user.login("alice", "correct horse", "authentication failed")
                     MODE = "duplicate-group"
                     user.login("alice", "correct horse", "authentication failed")
                     MODE = "normal"
@@ -342,7 +355,9 @@ def main():
                     user.request("/log level debug", "Insufficient privilege")
                     user.request("/auth password ignored", "No authentication")
                 before = len(BINDS)
-                with daemon(root, directory, trusted=False) as (port, _), Client(port) as user:
+                with daemon(root, directory, trusted=False,
+                            expected_log="[WARN ] [LDAP] stage=") as (port, _), Client(port) as user:
+                    user.request("/log status", "Logging level: INFO")
                     user.login("alice", "correct horse", "authentication failed")
                 assert len(BINDS) == before
                 with daemon(root, directory, legacy=False) as (port, _), Client(port) as user:
@@ -352,7 +367,7 @@ def main():
                 with daemon(root, directory) as (port, _), Client(port) as user:
                     user.login("alice", "correct horse", "Privileged mode enabled")
                 assert not ERRORS, ERRORS
-                print("LDAP TLS/StartTLS, verified CA, bind, unique user/group, direct membership, injection, cancellation, busy worker, privilege and credential isolation: PASS")
+                print("LDAP TLS/StartTLS, verified CA, bind, unique user/group, direct membership, injection, cancellation, busy worker, privilege, credential isolation, startup debug level, reset and error logging: PASS")
             finally:
                 RELEASE.set()
                 directory.shutdown()

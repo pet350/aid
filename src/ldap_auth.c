@@ -45,27 +45,50 @@ static int bind_directory(LDAP *connection, const char *dn, const char *password
                             NULL, NULL, NULL);
 }
 
-static int open_directory(const AidLdapConfig *config, LDAP **connection)
+static int open_directory(DaemonContext *dc, LDAP **connection,
+                          const char *stage)
 {
+    const AidLdapConfig *config = &dc->ldap.config;
     int version = LDAP_VERSION3;
     int require_cert = LDAP_OPT_X_TLS_DEMAND;
     int new_context = 0;
     struct timeval timeout = { .tv_sec = config->timeout_seconds };
-    if (ldap_initialize(connection, config->server_uri) != LDAP_SUCCESS)
-        return -1;
-    if (ldap_set_option(*connection, LDAP_OPT_PROTOCOL_VERSION, &version) ||
-        ldap_set_option(*connection, LDAP_OPT_REFERRALS, LDAP_OPT_OFF) ||
-        ldap_set_option(*connection, LDAP_OPT_NETWORK_TIMEOUT, &timeout) ||
-        ldap_set_option(*connection, LDAP_OPT_TIMEOUT, &timeout) ||
-        ldap_set_option(*connection, LDAP_OPT_X_TLS_REQUIRE_CERT, &require_cert) ||
-        (config->ca_file && *config->ca_file &&
-         ldap_set_option(*connection, LDAP_OPT_X_TLS_CACERTFILE, config->ca_file)) ||
-        ldap_set_option(*connection, LDAP_OPT_X_TLS_NEWCTX, &new_context))
-        return -1;
-    if (!strncmp(config->server_uri, "ldap://", 7) &&
-        ldap_start_tls_s(*connection, NULL, NULL) != LDAP_SUCCESS)
-        return -1;
-    return 0;
+    int ldap_status = ldap_initialize(connection, config->server_uri);
+    if (ldap_status != LDAP_SUCCESS)
+        return ldap_status;
+
+    /* Keep option errors separate from LDAP protocol response codes. */
+    const struct {
+        int option;
+        const void *value;
+        const char *name;
+    } options[] = {
+        { LDAP_OPT_PROTOCOL_VERSION, &version, "LDAP_OPT_PROTOCOL_VERSION" },
+        { LDAP_OPT_REFERRALS, LDAP_OPT_OFF, "LDAP_OPT_REFERRALS" },
+        { LDAP_OPT_NETWORK_TIMEOUT, &timeout, "LDAP_OPT_NETWORK_TIMEOUT" },
+        { LDAP_OPT_TIMEOUT, &timeout, "LDAP_OPT_TIMEOUT" },
+        { LDAP_OPT_X_TLS_REQUIRE_CERT, &require_cert, "LDAP_OPT_X_TLS_REQUIRE_CERT" },
+        { LDAP_OPT_X_TLS_CACERTFILE, config->ca_file, "LDAP_OPT_X_TLS_CACERTFILE" },
+        { LDAP_OPT_X_TLS_NEWCTX, &new_context, "LDAP_OPT_X_TLS_NEWCTX" }
+    };
+    for (size_t option_index = 0;
+         option_index < sizeof(options) / sizeof(options[0]); ++option_index) {
+        if (options[option_index].option == LDAP_OPT_X_TLS_CACERTFILE &&
+            (!config->ca_file || !*config->ca_file))
+            continue;
+        int option_status = ldap_set_option(*connection, options[option_index].option,
+                                            options[option_index].value);
+        if (option_status != LDAP_OPT_SUCCESS) {
+            AID_WARN(dc, "LDAP", "stage=%s failed setting %s (option_status=%d)",
+                     stage, options[option_index].name, option_status);
+            return LDAP_LOCAL_ERROR;
+        }
+    }
+
+    if (!strncmp(config->server_uri, "ldap://", 7))
+        return ldap_start_tls_s(*connection, NULL, NULL);
+    /* For LDAPS, libldap starts TLS when the first bind connects. */
+    return LDAP_SUCCESS;
 }
 
 static AidLdapResult authenticate_directory(DaemonContext *dc,
@@ -89,12 +112,14 @@ static AidLdapResult authenticate_directory(DaemonContext *dc,
     struct timeval deadline = { .tv_sec = timeout, .tv_usec = 0 };
 
     const char *stage = "lookup connection/TLS";
-    int ldap_status = open_directory(config, &connection);
+    int ldap_status = open_directory(dc, &connection, stage);
     if (ldap_status) goto cleanup;
+    AID_DEBUG(dc, "LDAP", "stage=%s ready", stage);
     stage = "lookup bind";
     ldap_status = bind_directory(connection, config->lookup_bind_dn, config->lookup_password);
     if (ldap_status != LDAP_SUCCESS) goto cleanup;
 
+    AID_DEBUG(dc, "LDAP", "stage=%s successful", stage);
     stage = "user search";
 
     user_base = search_base(config->user_ou, config->base_dn);
@@ -121,11 +146,12 @@ static AidLdapResult authenticate_directory(DaemonContext *dc,
     /* Credential check uses a separate connection, leaving the lookup bind intact. */
     LDAP *user_connection = NULL;
     stage = "user connection/TLS";
-    ldap_status = open_directory(config, &user_connection);
+    ldap_status = open_directory(dc, &user_connection, stage);
     if (ldap_status) {
         if (user_connection) ldap_unbind_ext_s(user_connection, NULL, NULL);
         goto cleanup;
     }
+    AID_DEBUG(dc, "LDAP", "stage=%s ready", stage);
     stage = "user bind";
     int bind_status = bind_directory(user_connection, user_dn, password);
     ldap_status = bind_status;
@@ -134,6 +160,8 @@ static AidLdapResult authenticate_directory(DaemonContext *dc,
         result = bind_status == LDAP_INVALID_CREDENTIALS ? AID_LDAP_DENIED : AID_LDAP_ERROR;
         goto cleanup;
     }
+
+    AID_DEBUG(dc, "LDAP", "stage=%s successful", stage);
 
     /* Group membership is checked using the user DN in the group's member
      * attribute. This supports standard groupOfNames/AD direct membership. */
@@ -166,7 +194,17 @@ static AidLdapResult authenticate_directory(DaemonContext *dc,
     else if (comparison == LDAP_COMPARE_FALSE || comparison == LDAP_NO_SUCH_ATTRIBUTE)
         result = AID_LDAP_DENIED;
 cleanup:
-    AID_DEBUG(dc, "LDAP", "stage=%s ldap_status=%d result=%d", stage, ldap_status, result);
+    /* Use libldap's fixed error descriptions, not server diagnostic text
+     * which may contain account details. Never log credentials. */
+    if (result == AID_LDAP_ERROR) {
+        if (ldap_status == LDAP_SUCCESS)
+            ldap_status = LDAP_LOCAL_ERROR;
+        AID_WARN(dc, "LDAP", "stage=%s failed: %s (ldap_status=%d)",
+                 stage, ldap_err2string(ldap_status), ldap_status);
+    } else {
+        AID_DEBUG(dc, "LDAP", "stage=%s ldap_status=%d result=%d",
+                  stage, ldap_status, result);
+    }
     if (user_dn) ldap_memfree(user_dn);
     if (user_results) ldap_msgfree(user_results);
     if (group_results) ldap_msgfree(group_results);

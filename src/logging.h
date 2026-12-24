@@ -20,6 +20,7 @@ typedef enum {
 
 const char *aid_log_level_name(AidLogLevel level);
 gboolean aid_log_parse_level(const char *name, AidLogLevel *level);
+void aid_log_configure(DaemonContext *dc);
 void aid_log_set_level(DaemonContext *dc, AidLogLevel level);
 void aid_log_reset_level(DaemonContext *dc);
 void aid_log_level(DaemonContext *d, AidLogLevel level, const char *component, const char *fmt, ...);

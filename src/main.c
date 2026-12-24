@@ -23,7 +23,7 @@
 #include "plugin_manager.h"
 #include "ldap_auth.h"
 
-const char *const AID_VERSION = "0.4.9-ldap-dev1";
+const char *const AID_VERSION = "0.4.9-ldap-dev2";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -70,6 +70,8 @@ int main(int argc, char **argv)
     if (aid_environment_apply(&daemon_context) < 0) {
         return fail(&daemon_context, "environment override error");
     }
+
+    aid_log_configure(&daemon_context);
 
     if (daemon_context.runtime.max_sessions < 1 || daemon_context.runtime.max_sessions > AID_MAX_SESSIONS) {
         daemon_context_error(&daemon_context, "max_sessions must be between 1 and %d", AID_MAX_SESSIONS);

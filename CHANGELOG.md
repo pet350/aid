@@ -1,3 +1,12 @@
+## 0.4.9-ldap-dev2 (development checkpoint)
+
+- Initialize configured/active log levels after config, CLI and environment
+  parsing: debug=true selects DEBUG, otherwise INFO.
+- Report LDAP operational failures at WARN with stage, fixed libldap error
+  descriptions and numeric status; name any failed connection option.
+- Preserve verified TLS, authentication decisions and credential redaction.
+- Add regression checks for debug startup/default restore and error logging.
+
 ## 0.4.9-ldap-dev1 (development checkpoint)
 
 - Integrate optional LDAP enable authentication with a dedicated idle worker

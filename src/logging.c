@@ -39,6 +39,15 @@ gboolean aid_log_parse_level(const char *name, AidLogLevel *level)
     return FALSE;
 }
 
+void aid_log_configure(DaemonContext *dc)
+{
+    AidLogLevel configured_level = atomic_load(&dc->runtime.debug)
+        ? AID_LOG_DEBUG : AID_LOG_INFO;
+    atomic_store(&dc->logging.configured_level, configured_level);
+    atomic_store(&dc->logging.active_level, configured_level);
+    atomic_store(&dc->logging.runtime_override, FALSE);
+}
+
 void aid_log_set_level(DaemonContext *dc, AidLogLevel level)
 {
     if (!dc || level < AID_LOG_ERROR || level > AID_LOG_TRACE) return;

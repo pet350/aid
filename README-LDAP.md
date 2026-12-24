@@ -1,4 +1,4 @@
-# AID LDAP authentication — 0.4.9-ldap-dev1
+# AID LDAP authentication — 0.4.9-ldap-dev2
 
 This development checkpoint adds one independently scheduled LDAP worker.
 It is idle until requested and never performs directory network operations in
@@ -69,6 +69,14 @@ before either bind. Certificate verification is mandatory: configure the
 correct directory CA or operating-system trust. No unencrypted fallback.
 Timeout is per LDAP operation (1–15 seconds), not an overall deadline.
 Directory availability is checked on demand.
+
+For troubleshooting, set the global `debug=true` before the section headers
+and restart. This now selects DEBUG logging at startup (otherwise INFO).
+`/log status` shows the effective level; a privileged `/log level default`
+restores that startup level. LDAP operation failures report their stage,
+libldap error description and numeric result at WARN even without debug.
+Failed option setup also names the LDAP option. Server diagnostic text and
+credentials are never included in these LDAP messages.
 
 ## Authentication transport
 
