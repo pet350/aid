@@ -1,0 +1,65 @@
+// Part of AID the Artificial Intelligence Daemon
+// aid-text-client - by Peter Talbott, assisted by OpenAI
+#ifndef MAIN_H
+#define MAIN_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <signal.h>
+
+#ifndef AID_TEXT_CLIENT_VERSION
+#define AID_TEXT_CLIENT_VERSION "development"
+#endif
+#define DEFAULT_HOST "127.0.0.1"
+#define DEFAULT_PORT "5555"
+#define DEFAULT_TIMEOUT_SECONDS 60
+#define MAX_UDP_PAYLOAD 65507U
+#define MAX_INPUT_SIZE (16U * 1024U * 1024U)
+#define MAX_STREAM_RESPONSE (1024U * 1024U)
+#define HISTORY_LIMIT 100U
+#define LDAP_USERNAME_MAX 256U
+#define LDAP_PASSWORD_MAX 1024U
+
+typedef enum {
+    COLOR_PROMPT, COLOR_INPUT, COLOR_OUTPUT, COLOR_ERROR, COLOR_COUNT
+} ColorRole;
+
+typedef enum { COLOR_AUTO, COLOR_ALWAYS, COLOR_NEVER } ColorMode;
+
+typedef struct {
+    char value[COLOR_COUNT][32];
+    char sequence[COLOR_COUNT][32];
+    ColorMode mode;
+} ClientColors;
+
+typedef struct {
+    const char *host;
+    const char *port;
+    const char *unix_path;
+    const char *master_key;
+    int timeout_seconds;
+    int socket_fd;
+    bool encrypted;
+    bool allow_legacy_ldap;
+} ClientConnection;
+
+typedef struct {
+    bool privileged;
+    bool disconnected;
+} ClientSession;
+
+typedef struct {
+    char *history[HISTORY_LIMIT];
+    size_t count;
+} ClientLineEditor;
+
+typedef struct AppContext {
+    ClientConnection connection;
+    ClientColors colors;
+    ClientSession session;
+    ClientLineEditor editor;
+} AppContext;
+
+extern volatile sig_atomic_t aid_stop_requested;
+
+#endif

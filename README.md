@@ -3,6 +3,28 @@
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
 worker, setup, prompt-aware local test console and validation instructions.
 
+## Native text client
+
+The standalone C [AID text client](clients/aid-text-client/README.md) is
+maintained here in `clients/aid-text-client/` with its own version, source,
+Makefile and tests. Its build is independent of the daemon and uses OpenSSL
+without GTK or GLib. Version 0.1.3 supports configurable terminal colors,
+prompt-aware LDAP and local-password authentication, AID1 UDP and local UNIX
+sockets.
+
+From the repository root:
+
+    make -C clients/aid-text-client
+    make -C clients/aid-text-client PYTHON=python3.11 test
+    make -C clients/aid-text-client PREFIX=/usr install
+
+For LDAP administration via SSH on the daemon host:
+
+    aid-text-client --socket /run/aid/aid.sock
+
+See the client README for color configuration and the explicit legacy AID1
+credential-transport opt-in. The daemon's default build/install is unchanged.
+
 # Plugin development checkpoint
 
 See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev4

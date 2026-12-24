@@ -1,0 +1,197 @@
+# AID Text Client 0.1.3
+
+Small native C client for AID, by Peter Talbott (assisted by OpenAI).
+This release builds on the supplied 0.1.2 client with selectable terminal
+colors, a prompt-aware /enable flow and local UNIX socket support.
+
+## Build and install
+
+Requires a C11 compiler, make, pkg-config and the OpenSSL development
+headers/library. GTK, GLib, VTE and LDAP client libraries are not required:
+AID itself performs LDAP authentication. On openSUSE, install gcc, make,
+pkg-config and libopenssl-devel if needed.
+
+    make clean
+    make -j$(nproc)
+    ./aid-text-client --version
+    make PREFIX=/usr install
+
+Run the regression suite (Python 3 for tests only):
+
+    make PYTHON=python3.11 test
+
+The UDP tests use loopback fixtures, real AID1 crypto and pseudo-terminals.
+The UNIX test is skipped if the execution environment prohibits AF_UNIX.
+The suite covers authentication success, denial, cancellation, external
+termination during password entry, legacy password login, history, backspace,
+color changes and refusal to send credentials on unsafe transports.
+
+## Connect
+
+Encrypted UDP (AID1) remains the default. Supply the shared transport key
+via AID_MASTER_KEY or the existing --key option (the latter may be exposed
+in shell history and process listings).
+
+    aid-text-client --host jakku.gigaware.lan --port 5556 --timeout 30 --encrypt
+
+Plaintext UDP for ordinary chat and command testing:
+
+    aid-text-client --host jakku.gigaware.lan --port 5555 --timeout 30 --no-encrypt
+
+Local UNIX socket (no AID1 encryption, default newline framing):
+
+    aid-text-client --socket /run/aid/aid.sock --timeout 60
+
+The UNIX socket must be the daemon's trusted local socket; use an SSH
+session to the daemon host for remote administration. The current daemon
+UNIX protocol has no response length prefix: like AID's Python admin
+console, the client collects response chunks until a 250 ms quiet interval.
+This prototype works best with local sockets, not delayed/forwarded streams,
+and supports replies up to 1 MiB. It expects both configured terminators
+to be newline and listener encryption disabled. A framing change belongs
+in a future coordinated daemon/client protocol revision.
+
+One socket is retained for the life of the client. UDP uses a connected
+socket to receive only from the selected peer; this is not cryptographic
+authentication and doesn't address AID1 integrity/replay limitations.
+Requests exceeding the datagram size limit are rejected locally. On a
+failed exchange, exit rather than risk interpreting a delayed reply as
+another request's response. Reconnect to start a new session.
+
+## LDAP authentication
+
+Compatible with AID 0.4.9-ldap-dev1/dev2. The server controls whether it
+uses LDAP or the older local enable password hash. The client interprets
+the server's prompt and drives the corresponding protocol automatically.
+
+    AID> /enable
+    Username: pete
+    Password:
+    Privileged mode enabled.
+    AID# /sessions
+    AID# /disable
+    User mode.
+    AID>
+
+Password input is not echoed, recorded in command history or accepted via
+the command line or stdin pipe. Enter an empty value, Escape (in the
+authentication prompts) or Ctrl-C to cancel; the client sends /auth cancel
+during LDAP authentication. Backspace and Ctrl-U work during password
+entry. The username is not added to history either.
+
+Normal /enable with LDAP enabled sends the explicit username/password frames
+over the same socket; only AID decides actual privilege. The client does
+not ask LDAP directly or require LDAP libraries. Older local-password AID
+instances are supported via the daemon's legacy password-required response.
+For both methods the interactive flow replaces inline /enable PASSWORD;
+raw credential commands are refused and excluded from history. Credentials
+are refused on plaintext UDP, even when talking to an older AID daemon.
+
+**Prefer the local UNIX socket over SSH for real credentials.** AID1 uses
+AES-256-CBC with PBKDF2-SHA256 and does not provide authenticated encryption,
+message integrity or replay protection. For isolated, independently
+protected links only, explicitly opt in on both sides:
+
+- AID daemon [ldap]: allow_legacy_encrypted=true.
+- Client: --allow-legacy-ldap on an encrypted listener.
+
+    aid-text-client --host jakku.gigaware.lan --port 5556 --timeout 60 \
+        --encrypt --allow-legacy-ldap
+
+The transport key is separate from the LDAP username/password. Never put
+LDAP passwords in command-line arguments or environment variables. Avoid
+typing raw credentials at the ordinary chat prompt. Authentication input
+is kept in transient buffers, and password buffers and the protocol frame
+are explicitly wiped after use. Ctrl-C, Ctrl-D and external SIGINT/SIGTERM
+restore terminal settings; as with any terminal program, SIGKILL cannot
+perform cleanup. On ordinary quit, a best-effort /disable is sent if the
+client is privileged.
+
+## Select terminal colors
+
+The original upload's yellow input and red response colors are retained.
+The prompt and error colors are independently selectable.
+
+| Role | Default | CLI option | Environment variable |
+| --- | --- | --- | --- |
+| Prompt | yellow | --prompt-color | AID_CLIENT_PROMPT_COLOR |
+| Input | yellow | --input-color | AID_CLIENT_INPUT_COLOR |
+| Output | red | --output-color | AID_CLIENT_OUTPUT_COLOR |
+| Error | bright-red | --error-color | AID_CLIENT_ERROR_COLOR |
+
+Named ANSI colors and quoted #RRGGBB values are accepted. Example:
+
+    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt \
+        --prompt-color '#9F4CED' --input-color yellow --output-color cyan
+
+Set defaults in your shell profile if desired:
+
+    export AID_CLIENT_PROMPT_COLOR='#9F4CED'
+    export AID_CLIENT_INPUT_COLOR=yellow
+    export AID_CLIENT_OUTPUT_COLOR=cyan
+    export AID_CLIENT_ERROR_COLOR=bright-red
+    export AID_CLIENT_COLOR=auto
+
+Precedence: built-in defaults, environment, command-line options, then
+interactive changes. Interactive changes are session-only; the shell
+profile makes startup choices persistent.
+
+List available colors:
+
+    aid-text-client --list-colors
+
+Inside the client, change any role without restarting or sending a server
+command:
+
+    /colors
+    /colors list
+    /colors input bright-green
+    /colors output cyan
+    /colors prompt #9F4CED
+    /colors error bright-red
+    /colors mode never
+    /colors mode auto
+
+Use --color auto|always|never or --no-color. Auto hides ANSI color codes
+when the output is redirected, TERM is dumb or NO_COLOR is set. Always
+explicitly enables SGR sequences (including in redirected output); never
+disables them. Cursor movement for interactive line editing is separate.
+The terminal must support true-color ANSI SGR to display RGB accurately.
+
+## Editing and commands
+
+Up/Down navigate the previous 100 regular commands (oversized pasted input is not retained); Left/Right and Home/End move
+within the current line, Backspace/Delete edit it, and Ctrl-U clears the
+line. The editor is byte-oriented, not a Unicode grapheme-aware editor.
+The client owns the AID> / AID# prompt. It strips standalone trailing
+prompt markers from slash-command replies, not from ordinary AI chat.
+
+- /quit, /exit: exit the client.
+- /colors: local color settings.
+- /enable: server-driven authentication.
+- /auth cancel: cancel an outstanding authentication exchange.
+- /help, /status, /sessions, /plugins, /weather and other daemon commands:
+  forwarded unchanged to AID.
+
+## Source organization
+
+- main.c / main.h: AppContext, options, main loop and session state.
+- colors.c / colors.h: validated palette, RGB, local color commands.
+- transport.c / transport.h: connected UDP and UNIX socket exchanges.
+- auth.c / auth.h: prompt-aware enable flow and reply display.
+- line_editor.c / line_editor.h: terminal editing and protected password entry.
+- crypto.c / crypto.h: existing compatible AID1 format, checked allocations
+  and derived key cleanup.
+- VERSION: release version used by the build.
+
+## Changes from the supplied client
+
+- Preserve native C, the existing AID1 packet format, persistent session and
+  line history.
+- Replace fixed colors and header-defined functions with a modular palette.
+- Automatically negotiate LDAP or local-password prompts, with no-echo
+  password entry and transport checks.
+- Add optional local UNIX socket support.
+- Remove the unused GTK/GLib build dependencies; link OpenSSL only.
+- Add make test/install, source dependency tracking and VERSION-driven
+  version string.

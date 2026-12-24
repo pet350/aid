@@ -1,5 +1,11 @@
 ## 0.4.9-ldap-dev2 (development checkpoint)
 
+- Include standalone text client 0.1.3 under clients/aid-text-client, built
+  and versioned separately. Add configurable colors, prompt-aware auth,
+  UNIX socket transport and client tests without GTK/GLib dependencies.
+- Document unquoted LDAP group config values, local UNIX administration and
+  the optional legacy UDP credential-transport setting.
+
 - Initialize configured/active log levels after config, CLI and environment
   parsing: debug=true selects DEBUG, otherwise INFO.
 - Report LDAP operational failures at WARN with stage, fixed libldap error

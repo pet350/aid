@@ -47,8 +47,10 @@ illustrative; use the actual DNs and CA for your directory.
     allow_legacy_encrypted=false
 
 For Samba AD/Active Directory, typically use username_attribute=sAMAccountName.
-OU values are relative DNs appended to base_dn; omit an OU to search from the
-base. Scope may be base, one, or sub. The group is looked up by its CN within
+OU values are relative DNs appended to base_dn (also accepts container
+components such as CN=Builtin); omit an OU to search from the base.
+Config values are literal trimmed text, so do not put quotation marks around
+a group name containing spaces (for example required_group=Domain Admins). Scope may be base, one, or sub. The group is looked up by its CN within
 the group search base. Both searches must return exactly one entry. Only
 direct member DN membership is supported; nested groups, primary groups,
 POSIX memberUid and other group schemas are not supported yet.
@@ -101,8 +103,20 @@ Enter /enable, then the username and password at their prompts. A successful
 login changes AID> to AID#. Password input is hidden, not stored in command
 history, or passed on the command line. Use /disable or /quit to leave.
 This small console uses the default newline stream terminators; it is
-intended for administrative testing, not general AI chat. The separate
-aid-text-client still needs a prompt-aware update.
+intended for administrative testing, not general AI chat.
+
+The native [aid-text-client 0.1.3](clients/aid-text-client/README.md) now
+supports prompt-aware authentication and can also connect to the local
+UNIX socket. Build and run from the repository root:
+
+    make -C clients/aid-text-client
+    clients/aid-text-client/aid-text-client --socket /run/aid/aid.sock
+
+Keep allow_legacy_encrypted=false for local UNIX authentication. This does
+not disable LDAP or ordinary encrypted UDP chat. Only for an independently
+protected test link, enable it on the daemon and use the client's explicit
+--allow-legacy-ldap on encrypted UDP. It does not turn AID1 into authenticated
+encryption.
 
 Client wire protocol (same connection/session throughout):
 

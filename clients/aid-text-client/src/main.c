@@ -1,0 +1,253 @@
+// Part of AID the Artificial Intelligence Daemon
+// aid-text-client, by Peter Talbott, assisted by OpenAI
+#include "main.h"
+#include "auth.h"
+#include "colors.h"
+#include "line_editor.h"
+#include "transport.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <getopt.h>
+#include <openssl/crypto.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+volatile sig_atomic_t aid_stop_requested = 0;
+
+static void on_signal(int signal_number)
+{
+    (void)signal_number;
+    aid_stop_requested = 1;
+}
+
+static void install_signal_handlers(void)
+{
+    struct sigaction handler = { .sa_handler = on_signal };
+    sigemptyset(&handler.sa_mask);
+    sigaction(SIGINT, &handler, NULL);
+    sigaction(SIGTERM, &handler, NULL);
+    sigaction(SIGHUP, &handler, NULL);
+    sigaction(SIGTSTP, &handler, NULL);
+    signal(SIGPIPE, SIG_IGN);
+}
+
+static void print_usage(const char *program_name)
+{
+    printf("AID text client %s\n\nUsage: %s [options]\n", AID_TEXT_CLIENT_VERSION, program_name);
+    printf("  -h, --host HOST       AID server (default: %s)\n", DEFAULT_HOST);
+    printf("  -p, --port PORT       AID UDP port (default: %s)\n", DEFAULT_PORT);
+    printf("  -k, --key KEY         AID1 transport key (prefer AID_MASTER_KEY)\n");
+    printf("  -t, --timeout SEC     Response timeout (default: %d)\n", DEFAULT_TIMEOUT_SECONDS);
+    puts("      --encrypt         Use encrypted AID1 UDP (default)");
+    puts("      --no-encrypt      Plaintext UDP (no password entry)");
+    puts("      --socket PATH     Local plaintext UNIX socket, newline framing");
+    puts("      --allow-legacy-ldap  Permit credential entry on independently protected AID1 UDP");
+    puts("      --prompt-color COLOR");
+    puts("      --input-color COLOR");
+    puts("      --output-color COLOR");
+    puts("      --error-color COLOR");
+    puts("      --color auto|always|never");
+    puts("      --no-color        Disable color");
+    puts("      --list-colors     List named colors and RGB syntax");
+    puts("  -v, --version         Show version");
+    puts("      --help            Show this help");
+    puts("\nInteractive: /enable, /disable, /colors, /colors list, /help, /quit");
+    puts("LDAP usernames/passwords are prompted automatically after /enable.");
+}
+
+static int parse_timeout(const char *value, int *result)
+{
+    char *end_pointer = NULL;
+    errno = 0;
+    long parsed_value = strtol(value, &end_pointer, 10);
+    if (errno || end_pointer == value || *end_pointer ||
+        parsed_value < 1 || parsed_value > 3600) return -1;
+    *result = (int)parsed_value;
+    return 0;
+}
+
+static int parse_options(AppContext *app, int argc, char **argv)
+{
+    enum {
+        OPT_ENCRYPT = 1000, OPT_PLAIN, OPT_HELP, OPT_SOCKET, OPT_LEGACY_LDAP,
+        OPT_PROMPT_COLOR, OPT_INPUT_COLOR, OPT_OUTPUT_COLOR, OPT_ERROR_COLOR,
+        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS
+    };
+    static const struct option options[] = {
+        {"host", required_argument, NULL, 'h'},
+        {"port", required_argument, NULL, 'p'},
+        {"key", required_argument, NULL, 'k'},
+        {"timeout", required_argument, NULL, 't'},
+        {"encrypt", no_argument, NULL, OPT_ENCRYPT},
+        {"no-encrypt", no_argument, NULL, OPT_PLAIN},
+        {"socket", required_argument, NULL, OPT_SOCKET},
+        {"allow-legacy-ldap", no_argument, NULL, OPT_LEGACY_LDAP},
+        {"prompt-color", required_argument, NULL, OPT_PROMPT_COLOR},
+        {"input-color", required_argument, NULL, OPT_INPUT_COLOR},
+        {"output-color", required_argument, NULL, OPT_OUTPUT_COLOR},
+        {"error-color", required_argument, NULL, OPT_ERROR_COLOR},
+        {"color", required_argument, NULL, OPT_COLOR_MODE},
+        {"no-color", no_argument, NULL, OPT_NO_COLOR},
+        {"list-colors", no_argument, NULL, OPT_LIST_COLORS},
+        {"version", no_argument, NULL, 'v'},
+        {"help", no_argument, NULL, OPT_HELP},
+        {NULL, 0, NULL, 0}
+    };
+
+    ClientConnection *connection = &app->connection;
+    bool udp_option = false, explicit_encryption = false;
+    int option;
+    while ((option = getopt_long(argc, argv, "h:p:k:t:v", options, NULL)) != -1) {
+        int color_result = 0;
+        switch (option) {
+        case 'h': connection->host = optarg; udp_option = true; break;
+        case 'p': connection->port = optarg; udp_option = true; break;
+        case 'k': connection->master_key = optarg; udp_option = true; break;
+        case 't':
+            if (parse_timeout(optarg, &connection->timeout_seconds)) {
+                aid_color_error(app, "Invalid timeout (1-3600 seconds).");
+                return -1;
+            }
+            break;
+        case 'v': printf("AID text client %s\n", AID_TEXT_CLIENT_VERSION); return 1;
+        case OPT_HELP: print_usage(argv[0]); return 1;
+        case OPT_LIST_COLORS: aid_colors_list(); return 1;
+        case OPT_ENCRYPT: connection->encrypted = true; explicit_encryption = true; break;
+        case OPT_PLAIN: connection->encrypted = false; explicit_encryption = false; break;
+        case OPT_SOCKET: connection->unix_path = optarg; break;
+        case OPT_LEGACY_LDAP: connection->allow_legacy_ldap = true; break;
+        case OPT_PROMPT_COLOR: case OPT_INPUT_COLOR: case OPT_OUTPUT_COLOR: case OPT_ERROR_COLOR:
+            color_result = aid_color_set(app, (ColorRole)(option - OPT_PROMPT_COLOR), optarg);
+            break;
+        case OPT_COLOR_MODE: color_result = aid_color_mode_set(app, optarg); break;
+        case OPT_NO_COLOR: app->colors.mode = COLOR_NEVER; break;
+        default: print_usage(argv[0]); return -1;
+        }
+        if (color_result) {
+            aid_color_error(app, "Invalid color or color mode; see --list-colors and --help.");
+            return -1;
+        }
+    }
+    if (optind != argc) {
+        aid_color_error(app, "Unexpected positional argument.");
+        return -1;
+    }
+    if (connection->unix_path) {
+        if (udp_option || explicit_encryption || connection->allow_legacy_ldap ||
+            !*connection->unix_path) {
+            aid_color_error(app, "--socket cannot be combined with UDP address, key, encryption or legacy LDAP options.");
+            return -1;
+        }
+        connection->encrypted = false;
+    } else if (connection->encrypted) {
+        if (!connection->master_key || !*connection->master_key)
+            connection->master_key = getenv("AID_MASTER_KEY");
+        if (!connection->master_key || !*connection->master_key) {
+            aid_color_error(app, "Encrypted mode requires --key or AID_MASTER_KEY.");
+            return -1;
+        }
+    }
+    if (connection->allow_legacy_ldap && !connection->encrypted) {
+        aid_color_error(app, "--allow-legacy-ldap requires encrypted UDP.");
+        return -1;
+    }
+    return 0;
+}
+
+static char *command_text(char *input)
+{
+    char *command = input;
+    while (isspace((unsigned char)*command)) ++command;
+    if (*command != '/') return input;
+    size_t length = strlen(command);
+    while (length && isspace((unsigned char)command[length - 1])) command[--length] = '\0';
+    return command;
+}
+
+static void banner(AppContext *app)
+{
+    printf("AID text client %s\n", AID_TEXT_CLIENT_VERSION);
+    if (app->connection.unix_path)
+        printf("Socket: %s\nTransport: UNIX stream\n", app->connection.unix_path);
+    else
+        printf("Server: %s:%s\nTransport: UDP %s\n",
+               app->connection.host, app->connection.port,
+               app->connection.encrypted ? "encrypted (AID1)" : "plaintext");
+    puts("Type /help for AID commands, /colors for colors, /quit to exit.\n");
+    if (app->connection.allow_legacy_ldap)
+        aid_color_error(app, "Legacy AID1 authentication enabled: use only on an independently protected trusted network.");
+}
+
+int main(int argc, char **argv)
+{
+    AppContext app = {
+        .connection = {
+            .host = DEFAULT_HOST, .port = DEFAULT_PORT,
+            .timeout_seconds = DEFAULT_TIMEOUT_SECONDS, .socket_fd = -1,
+            .encrypted = true
+        }
+    };
+    aid_colors_init(&app);
+    if (aid_colors_environment(&app)) return EXIT_FAILURE;
+    int option_result = parse_options(&app, argc, argv);
+    if (option_result != 0) return option_result > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    install_signal_handlers();
+    if (aid_connection_open(&app)) return EXIT_FAILURE;
+    banner(&app);
+
+    int exit_status = EXIT_SUCCESS;
+    while (!aid_stop_requested) {
+        const char *prompt = app.session.privileged ? "AID# " : "AID> ";
+        char *request = aid_read_line(&app, prompt, true);
+        if (!request) break;
+        size_t request_length = strlen(request);
+        char *command = command_text(request);
+        bool quitting = !strcmp(command, "/quit") || !strcmp(command, "/exit");
+        if (quitting) {
+            free(request);
+            break;
+        }
+
+        int result = 0;
+        if (!*command || aid_colors_command(&app, command)) {
+            // Empty line or local color command.
+        } else if (!strcmp(command, "/enable")) {
+            result = aid_enable(&app);
+        } else if (aid_sensitive_command(command) && strcmp(command, "/auth cancel")) {
+            aid_color_error(&app, "Use /enable to enter credentials without terminal echo; raw credential commands are not sent.");
+        } else {
+            // Reject oversized UDP input locally, before an exchange starts.
+            size_t length = strlen(command);
+            size_t wire_length = app.connection.encrypted
+                ? 5 + 2 * (32 + (length / 16 + 1) * 16) : length;
+            if (!app.connection.unix_path && wire_length > MAX_UDP_PAYLOAD) {
+                aid_color_error(&app, "Request is too large for one UDP datagram.");
+            } else {
+                char *response = aid_exchange(&app, command);
+                if (!response) result = -1;
+                else {
+                    aid_display_response(&app, response, *command == '/');
+                    free(response);
+                }
+            }
+        }
+
+        OPENSSL_cleanse(request, request_length);
+        free(request);
+        if (result) {
+            aid_color_error(&app, "Session closed to avoid reusing an uncertain response; reconnect to continue.");
+            app.session.privileged = false;
+            exit_status = EXIT_FAILURE;
+            break;
+        }
+    }
+    if (app.session.privileged) aid_connection_send(&app, "/disable");
+    aid_line_editor_shutdown(&app);
+    aid_connection_close(&app);
+    fputs(aid_color_reset(&app, false), stdout);
+    OPENSSL_cleanup();
+    return exit_status;
+}
