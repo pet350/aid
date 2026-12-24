@@ -1,4 +1,4 @@
-# AID 0.4.9 LDAP development configuration
+# AID 0.5.0 configuration
 # Precedence: config file < command line < environment (AID_*).
 # Named listeners allow several transports/endpoints in one AID process.
 

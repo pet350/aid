@@ -1,4 +1,4 @@
-# LDAP development checkpoint
+# AID 0.5.0 — LDAP and native tools
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
 worker, setup, prompt-aware local test console and validation instructions.

@@ -1,3 +1,17 @@
+## 0.5.0 — LDAP and pluggable tools milestone
+
+- Promote the verified Samba AD LDAP authentication checkpoint to 0.5.0.
+- Preserve optional LDAP builds/runtime, the dedicated authentication worker,
+  verified TLS, direct group membership checks and opt-in legacy UDP auth.
+- Retain the native plugin ABI, weather plugin, Gemini and OpenAI-compatible
+  tool dispatch, and standalone text client 0.1.3.
+- No functional changes from the final LDAP development checkpoint.
+- Live Samba AD authorization verified by the maintainer. Native-client UDP
+  authentication regression tested against AID and a TLS directory fixture.
+  Live native-client UNIX socket and OpenAI-compatible provider validation
+  remain follow-up tests; nested LDAP membership and authenticated AID wire
+  transport are future work.
+
 ## 0.4.9-ldap-dev2 (development checkpoint)
 
 - Include standalone text client 0.1.3 under clients/aid-text-client, built

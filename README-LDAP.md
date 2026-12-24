@@ -1,9 +1,9 @@
-# AID LDAP authentication — 0.4.9-ldap-dev2
+# AID LDAP authentication — 0.5.0
 
-This development checkpoint adds one independently scheduled LDAP worker.
+AID 0.5.0 includes one independently scheduled LDAP worker.
 It is idle until requested and never performs directory network operations in
 the listener loop or an AI worker. LDAP authentication is disabled at runtime
-unless configured. A fully validated integration will become 0.5.0.
+unless configured. Live Samba AD authentication has been verified by the maintainer.
 
 ## Build
 
