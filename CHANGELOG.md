@@ -1,3 +1,16 @@
+## 0.5.1-plugin-dev1 (development checkpoint)
+
+- Add optional maps.so 0.1.0, with native /maps and automatic AI tool dispatch.
+- Use current HeiGIT Photon geocoding and OpenRouteService routing endpoints;
+  support driving, walking and cycling, coordinates and public place names.
+- Return resolved locations, distance, duration and bounded direction overview;
+  report ambiguous matches, missing configuration, upstream errors and limits.
+- Separate HTTP, request parsing and route-data modules; use immutable settings
+  and request-local data on the existing session worker.
+- Add dedicated build/install/test targets and provider key setup documentation.
+- Preserve existing ABI and daemon behavior; mock-test route calls end-to-end.
+- Derive listener test version expectations from VERSION instead of 0.4.9.
+
 ## 0.5.0 — LDAP and pluggable tools milestone
 
 - Promote the verified Samba AD LDAP authentication checkpoint to 0.5.0.

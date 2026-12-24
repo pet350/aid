@@ -17,6 +17,8 @@ daemon_path = pathlib.Path(sys.argv[1]).resolve()
 fixture_path = pathlib.Path(sys.argv[2]).resolve()
 example_path = pathlib.Path(sys.argv[3]).resolve()
 encrypted_helper = pathlib.Path(sys.argv[4]).resolve()
+EXPECTED_VERSION = ("AID " + (pathlib.Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()).encode()
+assert subprocess.check_output([str(daemon_path), "--version"]).strip() == EXPECTED_VERSION
 
 provider_prompts = []
 provider_entered = threading.Event()
@@ -192,7 +194,7 @@ encryption=false
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as runtime_client:
                     runtime_client.settimeout(8)
                     runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
-                    assert b"AID 0.4.9" in runtime_client.recv(65535)
+                    assert EXPECTED_VERSION in runtime_client.recv(65535)
                     request(admin, "/listeners stop runtime-added", "stopped")
                     runtime_client.settimeout(0.4)
                     runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
@@ -204,7 +206,7 @@ encryption=false
                     request(admin, "/listeners reset runtime-added", "reset and started")
                     runtime_client.settimeout(8)
                     runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
-                    assert b"AID 0.4.9" in runtime_client.recv(65535)
+                    assert EXPECTED_VERSION in runtime_client.recv(65535)
                 print("RUNTIME_UDP_LISTENER_REGISTRY=PASS")
                 if not skip_unix:
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:

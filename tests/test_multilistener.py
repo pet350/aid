@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Local integration test for AID 0.4.9 runtime listener management and multi-listener support."""
+"""Local integration test for AID runtime listener management and multi-listener support."""
 import json
 import os
 import pty
+from pathlib import Path
 import re
 import select
 import signal
@@ -17,6 +18,8 @@ from http_compat import ThreadingHTTPServer
 AID = os.path.abspath(os.sys.argv[1] if len(os.sys.argv) > 1 else "./aid")
 ENCRYPTED_CLIENT = os.path.abspath(os.sys.argv[2]) if len(os.sys.argv) > 2 else None
 MASTER_KEY = "aid-044-integration-test-key"
+EXPECTED_VERSION = ("AID " + (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()).encode()
+assert subprocess.check_output([AID, "--version"]).strip() == EXPECTED_VERSION
 
 active_lock = threading.Lock()
 active_requests = 0
@@ -263,7 +266,7 @@ response_terminator=\\n
         runtime_client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         runtime_client.settimeout(2)
         runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
-        assert b"AID 0.4.9" in recv_udp(runtime_client, b"AID 0.4.9")
+        assert EXPECTED_VERSION in recv_udp(runtime_client, EXPECTED_VERSION)
         udp_a.sendto(b"/listeners stop runtime-added", ("127.0.0.1", ports[0]))
         assert b"stopped" in recv_udp(udp_a, b"stopped")
         runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
@@ -275,7 +278,7 @@ response_terminator=\\n
         udp_a.sendto(b"/listeners reset runtime-added", ("127.0.0.1", ports[0]))
         assert b"reset and started" in recv_udp(udp_a, b"reset and started")
         runtime_client.sendto(b"/version", ("127.0.0.1", runtime_port))
-        assert b"AID 0.4.9" in recv_udp(runtime_client, b"AID 0.4.9")
+        assert EXPECTED_VERSION in recv_udp(runtime_client, EXPECTED_VERSION)
         runtime_client.close()
 
         runtime_unix_path = os.path.join(temporary_directory, "runtime.sock")
@@ -292,7 +295,7 @@ response_terminator=\\n
         runtime_unix_client.settimeout(3)
         runtime_unix_client.connect(runtime_unix_path)
         runtime_unix_client.sendall(b"/version\n")
-        assert b"AID 0.4.9" in recv_stream_until(runtime_unix_client, b"AID 0.4.9")
+        assert EXPECTED_VERSION in recv_stream_until(runtime_unix_client, EXPECTED_VERSION)
         runtime_unix_client.close()
         runtime_serial_add = f"/listeners add serial runtime-serial {serial_path_3} 115200".encode()
         udp_a.sendto(runtime_serial_add, ("127.0.0.1", ports[0]))
@@ -310,7 +313,7 @@ response_terminator=\\n
         readable, _, _ = select.select([master_fd_3], [], [], 3)
         assert readable, "reset runtime serial listener returned no response"
         runtime_serial_response = os.read(master_fd_3, 8192)
-        assert b"AID 0.4.9" in runtime_serial_response, runtime_serial_response
+        assert EXPECTED_VERSION in runtime_serial_response, runtime_serial_response
         print("RUNTIME_LISTENER_ADD_STOP_RESET=PASS")
 
         # UNIX socket listener.
@@ -347,7 +350,7 @@ response_terminator=\\n
 
         # Legacy AID1 encrypted UDP framing and key behavior remain interoperable.
         if ENCRYPTED_CLIENT:
-            result = subprocess.run([ENCRYPTED_CLIENT, str(ports[2]), MASTER_KEY], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
+            result = subprocess.run([ENCRYPTED_CLIENT, str(ports[2]), MASTER_KEY, EXPECTED_VERSION.decode()], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
             if result.returncode != 0:
                 raise AssertionError(f"encrypted UDP helper failed: {result.stdout} {result.stderr}")
             print(result.stdout.strip())

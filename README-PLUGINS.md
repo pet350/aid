@@ -1,7 +1,8 @@
-# AID 0.4.9-plugin-dev4
+# AID native plugins (ABI 1)
 
-Development checkpoint derived from the 0.4.9 runtime-logging source archive.
-The official 0.5.0 release remains reserved for completed LDAP authentication.
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev1 starts the
+next optional plugin expansion. See [maps setup](plugins/maps/README.md)
+for the first new module. Existing plugin ABI remains unchanged.
 
 ## DaemonContext ownership (dev3a)
 
@@ -39,7 +40,7 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The example and weather .so files are NOT installed by ordinary make install. See
+build and install. The example, weather and maps .so files are NOT installed by ordinary make install. See
 [weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
@@ -349,8 +350,20 @@ provider support and UNIX/serial tests still need target-system verification.
 2. Gemini automatic tool calling: verified on Jakku in dev3.
 3. DaemonContext and worker-flow ownership cleanup: dev3a.
 4. OpenAI-compatible tool adapter using the same registry: dev4, mock-tested.
-5. LDAP authentication worker: see [README-LDAP.md](README-LDAP.md);
-   validate on a deployed directory before official 0.5.0.
-6. Maps, recipes, plugin-specific configuration and other independent modules.
+5. LDAP authentication worker: verified on Jakku; released as 0.5.0.
+   See [README-LDAP.md](README-LDAP.md).
+6. [Maps](plugins/maps/README.md): 0.5.1-plugin-dev1, mock-tested; live provider
+   validation pending.
+7. Calculator: local arithmetic and unit conversion.
+8. Recipes: searchable recipe data and ingredient conversion.
+9. DNS: read-only record lookups and diagnostics.
+10. LDAP: separate, authorized read-only directory queries; keep authentication
+    in the core LDAP worker.
+11. Network: bounded diagnostic operations, with authorization and allowlists
+    before adding active probing.
+
+Future optional modules: market-data/watchlist tools, paper-trading analysis
+and probability/odds calculations. No brokerage or wagering execution is
+planned for the initial plugin expansion.
 
 Live unloading and full rolling history redesign remain outside this checkpoint.

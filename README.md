@@ -1,4 +1,10 @@
-# AID 0.5.0 — LDAP and native tools
+# AID 0.5.1-plugin-dev1 — maps development checkpoint
+
+The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
+[maps module](plugins/maps/README.md) provides driving, walking and cycling
+route estimates, available as /maps and automatic AI tool calls. See the
+plugin README for the dedicated free HeiGIT API key and setup.
+
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
 worker, setup, prompt-aware local test console and validation instructions.
