@@ -48,15 +48,28 @@ Back up a locally customized service before running make install (which
 installs the packaged unit when present). You can also copy a compiled plugin into the
 configured directory manually.
 
-To build the minimal variant without native loading:
+LDAP and native plugin loading are both compiled in by default. Each is
+independently optional at build time:
 
 ```sh
-make clean
-WITH_PLUGINS=0 make -j"$(nproc)" PREFIX=/usr
+make -j"$(nproc)" PREFIX=/usr
+make -j"$(nproc)" PREFIX=/usr WITH_LDAP=0
+make -j"$(nproc)" PREFIX=/usr WITH_PLUGINS=0
+make -j"$(nproc)" PREFIX=/usr WITH_LDAP=0 WITH_PLUGINS=0
 ```
 
-Always clean when changing build flags, prefix, or plugin directory.
-AID still accepts existing config files without any plugin keys.
+Use `make build-options` to print effective options for the invocation.
+The Makefile tracks these two switches, PREFIX and PLUGIN_DIR, and rebuilds
+the daemon and utilities when their values change; no manual clean is needed
+when switching these options. Use the same options for build, test and install
+(which can also rebuild the binaries). Clean when changing the compiler,
+arbitrary compiler/linker flags, or architecture. With WITH_PLUGINS=0,
+standalone optional plugin build and test targets remain available, but
+the daemon cannot load them.
+
+Compilation support does not activate LDAP or plugins at runtime. AID still
+accepts existing config files without any plugin keys; disable LDAP/plugin
+runtime settings in aid.conf if those subsystems were compiled out.
 
 ## Enable and test
 

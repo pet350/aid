@@ -1,8 +1,11 @@
 CC ?= gcc
 PREFIX ?= /usr/local
 PYTHON ?= python3
-WITH_PLUGINS ?= 1
+# Optional daemon subsystems are enabled by default.
+# Override at build time: make WITH_LDAP=0 WITH_PLUGINS=0
+# These switches control compilation, not runtime enablement in aid.conf.
 WITH_LDAP ?= 1
+WITH_PLUGINS ?= 1
 PLUGIN_DIR ?= $(PREFIX)/lib/aid/plugins
 PLUGIN_CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11 -pthread
@@ -23,11 +26,37 @@ $(error WITH_LDAP must be 0 or 1)
 endif
 SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
 OBJ = $(SRC:.c=.o)
-DEP = $(OBJ:.o=.d) src/keygen.d
+DEP = $(OBJ:.o=.d) src/keygen.d src/crypt_tool.d
+BUILD_CONFIG = .aid-build-config
 TARGET = aid
 KEYGEN = aid-keygen
 CRYPT = aid-crypt
 all: $(TARGET) $(KEYGEN) $(CRYPT)
+
+# Remember the effective options. Only change the stamp when they change,
+# so switching build variants rebuilds all dependent objects even without
+# make clean. A normal repeated build remains incremental.
+.PHONY: FORCE build-options
+FORCE:
+$(BUILD_CONFIG): FORCE
+	@set -e; \
+	printf '%s\n' 'WITH_LDAP=$(WITH_LDAP)' 'WITH_PLUGINS=$(WITH_PLUGINS)' \
+	    'PREFIX=$(PREFIX)' 'PLUGIN_DIR=$(PLUGIN_DIR)' > $@.tmp; \
+	if cmp -s $@.tmp $@; then \
+	    rm -f $@.tmp; \
+	else \
+	    mv -f $@.tmp $@; \
+	    printf 'AID build: WITH_LDAP=%s WITH_PLUGINS=%s PREFIX=%s\n' \
+	        '$(WITH_LDAP)' '$(WITH_PLUGINS)' '$(PREFIX)'; \
+	fi
+
+$(OBJ) src/keygen.o src/crypt_tool.o: $(BUILD_CONFIG)
+
+# Display the effective options for this invocation, without building.
+build-options:
+	@printf '%s\n' 'WITH_LDAP=$(WITH_LDAP)' 'WITH_PLUGINS=$(WITH_PLUGINS)' \
+	    'PREFIX=$(PREFIX)' 'PLUGIN_DIR=$(PLUGIN_DIR)'
+
 $(TARGET): $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
 $(KEYGEN): src/keygen.o src/crypto.o
@@ -116,8 +145,9 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 
 clean:
 	rm -rf tests/build
+	rm -f $(BUILD_CONFIG) $(BUILD_CONFIG).tmp
 	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so
-	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o src/crypt_tool.d $(TARGET) $(KEYGEN) $(CRYPT)
+	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid
 	install -Dm755 $(KEYGEN) $(DESTDIR)$(PREFIX)/bin/aid-keygen

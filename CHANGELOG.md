@@ -1,5 +1,10 @@
 ## 0.5.1-plugin-dev2 (development checkpoint)
 
+- Keep LDAP and native plugins enabled by default at build time, with
+  independent WITH_LDAP=0 / WITH_PLUGINS=0 overrides. Track these options,
+  PREFIX and PLUGIN_DIR so switching variants automatically rebuilds;
+  add make build-options to display the effective settings.
+
 - Add optional calculator.so 0.1.0: /calc and /convert, available to both
   user commands and automatic AI tools.
 - Local scientific expressions, real-valued long double arithmetic, powers,

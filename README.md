@@ -522,6 +522,18 @@ The project retains the small `gboolean` compatibility layer used by 0.2, so GLi
 make
 ```
 
+Both LDAP authentication and native plugin support are compiled in by
+default (`WITH_LDAP=1 WITH_PLUGINS=1`). For an embedded/minimal build:
+
+```sh
+make WITH_LDAP=0 WITH_PLUGINS=0
+```
+
+Either option can be disabled independently. Changing these options, PREFIX
+or PLUGIN_DIR automatically rebuilds the affected binaries. Use the same
+options for build, test and install; runtime features still need to be
+enabled in aid.conf. Run `make build-options` to see the selected options.
+
 Run the automated tests:
 
 ```sh

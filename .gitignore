@@ -3,6 +3,8 @@
 /aid-keygen
 /aid-crypt
 /a.out
+/.aid-build-config
+/.aid-build-config.tmp
 *.o
 *.d
 *.so
