@@ -38,7 +38,7 @@ $(CRYPT): src/crypt_tool.o src/crypto.o
 WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
-plugins: plugins/example/example.so plugin-weather plugin-maps
+plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator
 plugin-weather: plugins/weather/weather.so
 plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
@@ -62,6 +62,17 @@ test-maps: plugin-maps
 	mkdir -p tests/build
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(MAPS_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_MAPS_TEST -o tests/build/maps-test.so $(MAPS_SRC) $(shell pkg-config --libs $(MAPS_PKGS)) -lm
 	$(PYTHON) tests/test_maps.py tests/build/maps-test.so plugins/maps/maps.so $(MAPS_DAEMON)
+# Calculator is standalone: no libcurl, LDAP or OpenSSL dependency.
+.PHONY: plugin-calculator install-calculator-plugin test-calculator
+CALCULATOR_SRC = plugins/calculator/calculator.c plugins/calculator/calculator_eval.c plugins/calculator/calculator_units.c
+CALCULATOR_HEADERS = plugins/calculator/calculator.h include/aid_plugin.h
+plugin-calculator: plugins/calculator/calculator.so
+plugins/calculator/calculator.so: $(CALCULATOR_SRC) $(CALCULATOR_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(CALCULATOR_SRC) $(shell pkg-config --libs json-c) -lm
+install-calculator-plugin: plugin-calculator
+	install -Dm755 plugins/calculator/calculator.so $(DESTDIR)$(PLUGIN_DIR)/calculator.so
+test-calculator: plugin-calculator
+	$(PYTHON) tests/test_calculator.py plugins/calculator/calculator.so $(CALCULATOR_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 install-example-plugin: plugins/example/example.so
@@ -75,6 +86,8 @@ test-chunk: src/auto_chunk.o
 ifeq ($(WITH_PLUGINS),1)
 WEATHER_DAEMON = ./$(TARGET)
 MAPS_DAEMON = ./$(TARGET)
+CALCULATOR_DAEMON = ./$(TARGET)
+test-calculator: $(TARGET)
 test-maps: $(TARGET)
 test-weather: $(TARGET)
 test-plugins: $(TARGET) $(KEYGEN) plugins/example/example.so
@@ -90,7 +103,7 @@ test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
 	$(PYTHON) tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
 	$(PYTHON) tests/test_openai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
-test: test-plugins test-weather test-ai-tools test-maps
+test: test-plugins test-weather test-ai-tools test-maps test-calculator
 endif
 
 test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
@@ -103,7 +116,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 
 clean:
 	rm -rf tests/build
-	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so
 	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o src/crypt_tool.d $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid

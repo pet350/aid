@@ -1,9 +1,12 @@
-# AID 0.5.1-plugin-dev1 — maps development checkpoint
+# AID 0.5.1-plugin-dev2 — calculator development checkpoint
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
 route estimates, available as /maps and automatic AI tool calls. See the
-plugin README for the dedicated free HeiGIT API key and setup.
+plugin README for the dedicated free HeiGIT API key and setup. The optional
+[calculator module](plugins/calculator/README.md) adds offline scientific
+expressions and unit conversions through /calc and /convert, or automatic
+AI tool calls. No additional API key is needed.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
@@ -33,7 +36,7 @@ credential-transport opt-in. The daemon's default build/install is unchanged.
 
 # Plugin development checkpoint
 
-See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev4
+See [README-PLUGINS.md](README-PLUGINS.md) for the current
 plugin ABI, setup, tests and release status. The original documentation
 below describes the inherited daemon features.
 

@@ -1,3 +1,14 @@
+## 0.5.1-plugin-dev2 (development checkpoint)
+
+- Add optional calculator.so 0.1.0: /calc and /convert, available to both
+  user commands and automatic AI tools.
+- Local scientific expressions, real-valued long double arithmetic, powers,
+  trigonometry, logarithms, factorial, combinatorics and unit conversions.
+- Bound input size, recursion, iteration work and response size; validate
+  domains, syntax and unit dimensions; use request-local state and locale.
+- No network/API key, shell, extra worker or ABI change. Add build, install
+  and regression test targets; retain maps, weather and LDAP support.
+
 ## 0.5.1-plugin-dev1 (development checkpoint)
 
 - Add optional maps.so 0.1.0, with native /maps and automatic AI tool dispatch.
