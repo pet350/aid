@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev2 — calculator development checkpoint
+# AID 0.5.1-plugin-dev3 — recipes development checkpoint
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -6,7 +6,10 @@ route estimates, available as /maps and automatic AI tool calls. See the
 plugin README for the dedicated free HeiGIT API key and setup. The optional
 [calculator module](plugins/calculator/README.md) adds offline scientific
 expressions and unit conversions through /calc and /convert, or automatic
-AI tool calls. No additional API key is needed.
+AI tool calls. No additional API key is needed. The optional
+[recipes module](plugins/recipes/README.md) searches a local, editable recipe
+library, scales ingredient quantities, and converts US cooking units to metric.
+Use /recipes or /recipe; the included starter library works without setup.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication

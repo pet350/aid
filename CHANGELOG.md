@@ -1,3 +1,14 @@
+## 0.5.1-plugin-dev3 (development checkpoint)
+
+- Add optional recipes.so 0.1.0: /recipes search and /recipe detail,
+  both available as direct commands and automatic AI tools.
+- Provide eight original offline recipes with serving-size scaling and
+  approximate US-to-metric volume/mass conversions.
+- Support administrator-selected, bounded, immutable JSON library via
+  AID_RECIPES_FILE; validate schema, file ownership/permissions and unique IDs.
+- Add dedicated build/install/test targets and editable example JSON.
+  No additional native dependencies, extra worker or plugin ABI change.
+
 ## 0.5.1-plugin-dev2 (development checkpoint)
 
 - Keep LDAP and native plugins enabled by default at build time, with

@@ -1,0 +1,23 @@
+{
+  "recipes": [
+    {
+      "id": "herb-roasted-potatoes",
+      "title": "Herb-roasted potatoes",
+      "summary": "Golden potatoes tossed with olive oil and herbs.",
+      "servings": 4,
+      "minutes": 45,
+      "tags": ["potato", "vegetarian", "vegan", "side"],
+      "ingredients": [
+        {"name": "small potatoes, cut into wedges", "quantity": 2, "unit": "lb"},
+        {"name": "olive oil", "quantity": 3, "unit": "tbsp"},
+        {"name": "dried rosemary", "quantity": 1, "unit": "tsp"},
+        {"name": "salt and pepper", "quantity": null, "unit": ""}
+      ],
+      "steps": [
+        "Preheat the oven to 425 F. Toss potatoes with oil, rosemary and seasoning.",
+        "Spread on a baking sheet in one layer.",
+        "Roast until golden and tender, turning once during cooking."
+      ]
+    }
+  ]
+}

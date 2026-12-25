@@ -67,7 +67,7 @@ $(CRYPT): src/crypt_tool.o src/crypto.o
 WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
-plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator
+plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes
 plugin-weather: plugins/weather/weather.so
 plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
@@ -102,6 +102,18 @@ install-calculator-plugin: plugin-calculator
 	install -Dm755 plugins/calculator/calculator.so $(DESTDIR)$(PLUGIN_DIR)/calculator.so
 test-calculator: plugin-calculator
 	$(PYTHON) tests/test_calculator.py plugins/calculator/calculator.so $(CALCULATOR_DAEMON)
+# Recipes is local-only and has no HTTP or provider dependency.
+.PHONY: plugin-recipes install-recipes-plugin test-recipes
+RECIPES_SRC = plugins/recipes/recipes.c plugins/recipes/recipes_library.c plugins/recipes/recipes_query.c plugins/recipes/recipes_builtin.c
+RECIPES_HEADERS = plugins/recipes/recipes.h include/aid_plugin.h
+plugin-recipes: plugins/recipes/recipes.so
+plugins/recipes/recipes.so: $(RECIPES_SRC) $(RECIPES_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(RECIPES_SRC) $(shell pkg-config --libs json-c)
+install-recipes-plugin: plugin-recipes
+	install -Dm755 plugins/recipes/recipes.so $(DESTDIR)$(PLUGIN_DIR)/recipes.so
+	install -Dm644 plugins/recipes/recipes.example.json $(DESTDIR)$(PREFIX)/share/aid/recipes.example.json
+test-recipes: plugin-recipes
+	$(PYTHON) tests/test_recipes.py plugins/recipes/recipes.so $(RECIPES_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 install-example-plugin: plugins/example/example.so
@@ -116,6 +128,8 @@ ifeq ($(WITH_PLUGINS),1)
 WEATHER_DAEMON = ./$(TARGET)
 MAPS_DAEMON = ./$(TARGET)
 CALCULATOR_DAEMON = ./$(TARGET)
+RECIPES_DAEMON = ./$(TARGET)
+test-recipes: $(TARGET)
 test-calculator: $(TARGET)
 test-maps: $(TARGET)
 test-weather: $(TARGET)
@@ -132,7 +146,7 @@ test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
 	$(PYTHON) tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
 	$(PYTHON) tests/test_openai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
-test: test-plugins test-weather test-ai-tools test-maps test-calculator
+test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes
 endif
 
 test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
@@ -146,7 +160,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 clean:
 	rm -rf tests/build
 	rm -f $(BUILD_CONFIG) $(BUILD_CONFIG).tmp
-	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so
 	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid

@@ -1,8 +1,9 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev2 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev3 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
-[calculator setup](plugins/calculator/README.md). Existing plugin ABI remains unchanged.
+[calculator setup](plugins/calculator/README.md), and
+[recipes setup](plugins/recipes/README.md). Existing plugin ABI remains unchanged.
 
 ## DaemonContext ownership (dev3a)
 
@@ -40,7 +41,7 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The example, weather, maps and calculator .so files are NOT installed by ordinary make install. See
+build and install. The example, weather, maps, calculator and recipes .so files are NOT installed by ordinary make install. See
 [weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
@@ -369,7 +370,8 @@ provider support and UNIX/serial tests still need target-system verification.
    validation pending.
 7. [Calculator](plugins/calculator/README.md): 0.5.1-plugin-dev2; local
    scientific math and unit conversion, ABI and automatic dispatch mock-tested.
-8. Recipes: searchable recipe data and ingredient conversion.
+8. [Recipes](plugins/recipes/README.md): 0.5.1-plugin-dev3; local searchable
+   library, serving-size scaling and metric units, ABI and AI dispatch mock-tested.
 9. DNS: read-only record lookups and diagnostics.
 10. LDAP: separate, authorized read-only directory queries; keep authentication
     in the core LDAP worker.
