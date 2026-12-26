@@ -30,9 +30,10 @@ worker, setup, prompt-aware local test console and validation instructions.
 The standalone C [AID text client](clients/aid-text-client/README.md) is
 maintained here in `clients/aid-text-client/` with its own version, source,
 Makefile and tests. Its build is independent of the daemon and uses OpenSSL
-without GTK or GLib. Version 0.1.3 supports configurable terminal colors,
+without GTK or GLib. Version 0.1.4 supports configurable terminal colors,
 prompt-aware LDAP and local-password authentication, AID1 UDP and local UNIX
-sockets.
+sockets. Interactive /help appends the local client command reference,
+including /color and /colors, to the daemon response.
 
 From the repository root:
 

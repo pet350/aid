@@ -113,7 +113,7 @@ history, or passed on the command line. Use /disable or /quit to leave.
 This small console uses the default newline stream terminators; it is
 intended for administrative testing, not general AI chat.
 
-The native [aid-text-client 0.1.3](clients/aid-text-client/README.md) now
+The native [aid-text-client 0.1.3 or later](clients/aid-text-client/README.md) now
 supports prompt-aware authentication and can also connect to the local
 UNIX socket. Build and run from the repository root:
 

@@ -1,5 +1,8 @@
 ## 0.5.1-plugin-dev6 (development checkpoint)
 
+- Text client 0.1.4: append local color and exit command reference to /help
+  in both EXEC modes; /color aliases /colors, with local color help.
+
 - Add optional dns.so 0.1.0: /dns and automatic AI lookups for A, AAAA,
   PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA, with TTLs and DNS status.
 - Read the daemon host's configured nameservers or an administrator-defined
