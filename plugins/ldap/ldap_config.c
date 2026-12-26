@@ -73,7 +73,7 @@ static int set_option(LdapPluginConfig *config, const char *key, const char *val
 {
     static const char *keys[] = {"USE_SYSTEM_LDAP", "server_uri", "base_dn",
         "lookup_bind_dn", "lookup_password", "ca_file", "timeout_seconds",
-        "search_scope", "max_search_results"};
+        "search_scope", "max_search_results", "ALLOW_ENCRYPTED_UDP"};
     size_t index;
     for (index = 0; index < sizeof(keys)/sizeof(keys[0]); ++index)
         if (!strcasecmp(key, keys[index])) break;
@@ -96,6 +96,13 @@ static int set_option(LdapPluginConfig *config, const char *key, const char *val
     case 6: return parse_integer(value, 1, 15, &config->timeout_seconds);
     case 7: return parse_scope(value, &config->search_scope);
     case 8: return parse_integer(value, 1, LDAP_PLUGIN_MAX_ENTRIES, &config->max_search_results);
+    case 9:
+        if (!strcasecmp(value, "yes") || !strcasecmp(value, "true"))
+            config->allow_encrypted_udp = true;
+        else if (!strcasecmp(value, "no") || !strcasecmp(value, "false"))
+            config->allow_encrypted_udp = false;
+        else return -1;
+        return 0;
     default: return -1;
     }
 }
@@ -182,6 +189,7 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
 {
     LdapPluginConfig *config = &context->config;
     config->use_system_ldap = true;
+    config->allow_encrypted_udp = false;
     config->timeout_seconds = 5;
     config->search_scope = LDAP_SCOPE_SUBTREE;
     config->max_search_results = 25;

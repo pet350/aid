@@ -7,7 +7,7 @@ unless configured. A fully validated integration will become 0.5.0.
 
 The separate [ldap.so administration plugin](plugins/ldap/README.md) can
 inherit this lookup configuration or use an independent directory. It does
-not share the authentication worker or perform writes in version 0.1.0.
+not share the authentication worker or perform writes in version 0.1.1.
 
 ## Build
 
@@ -129,6 +129,14 @@ not disable LDAP or ordinary encrypted UDP chat. Only for an independently
 protected test link, enable it on the daemon and use the client's explicit
 --allow-legacy-ldap on encrypted UDP. It does not turn AID1 into authenticated
 encryption.
+
+The administration plugin has a separate, default-off ALLOW_ENCRYPTED_UDP
+setting in /etc/aid/plugins/ldap.conf. On an independently protected link,
+both that setting and allow_legacy_encrypted=true are needed to authenticate
+using LDAP and run manual read-only /ldap commands over encrypted UDP.
+The plugin setting never grants enable privilege or changes the authentication
+transport policy. Plaintext UDP cannot invoke the administration plugin even
+if a session has obtained privileged mode through another authentication method.
 
 Client wire protocol (same connection/session throughout):
 

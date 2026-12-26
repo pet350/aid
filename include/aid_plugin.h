@@ -22,6 +22,14 @@
 #define AID_PLUGIN_AI_JSON_INPUT (1u << 3)
 /* Manual, privileged commands limited to local UNIX stream sessions. */
 #define AID_PLUGIN_LOCAL_ONLY    (1u << 4)
+/* Manual privileged commands on UNIX, or encrypted UDP with an explicit
+ * per-plugin policy. Legacy AID1 encryption does not authenticate packets.
+ * A missing policy hook or any return other than 1 denies UDP dispatch. */
+#define AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP (1u << 5)
+#define AID_PLUGIN_ENCRYPTED_UDP_POLICY "aid_plugin_allow_encrypted_udp"
+typedef int (*AIDPluginEncryptedUdpPolicy)(const void *plugin_state,
+                                           const char *command,
+                                           const char *input);
 
 /* Optional startup hook; the descriptor layout and ABI 1 remain unchanged.
  * Host and referenced strings are borrowed for the duration of initialization

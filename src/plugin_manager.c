@@ -86,8 +86,10 @@ static gboolean valid_descriptor(DaemonContext *dc,
             !(operation->flags & (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE)) ||
             (operation->flags & ~(AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED |
                                  AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT |
-                                 AID_PLUGIN_LOCAL_ONLY)) ||
+                                 AID_PLUGIN_LOCAL_ONLY | AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP)) ||
             ((operation->flags & AID_PLUGIN_LOCAL_ONLY) &&
+             (operation->flags & AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP)) ||
+            ((operation->flags & (AID_PLUGIN_LOCAL_ONLY | AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP)) &&
              ((operation->flags & (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED)) !=
               (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED) ||
               (operation->flags & AID_PLUGIN_AI_CALLABLE))) ||
@@ -510,6 +512,47 @@ static char *execute_reserved(DaemonContext *dc, AidPlugin *plugin,
     return output ? output : strdup("% Plugin response allocation failed.");
 }
 
+/* A UDP session is keyed by listener index as well as its peer address.
+ * service_udp queues payloads on an encrypted listener only after AID1
+ * decryption succeeds. Encryption does not change for a live listener slot
+ * (stop/reset preserves it; add allocates a new slot). Check the live
+ * listener under its lock and release that lock before invoking plugin code.
+ * Never hold the session or registry mutex while acquiring the listener lock. */
+static gboolean encrypted_udp_permitted(DaemonContext *dc, int listener_index,
+                                        AidPlugin *plugin,
+                                        const AIDPluginOperation *operation,
+                                        const char *input)
+{
+#ifdef WITH_PLUGINS
+    pthread_mutex_lock(&dc->listeners.mutex);
+    gboolean encrypted = FALSE;
+    if (listener_index >= 0 && listener_index < dc->listeners.count) {
+        const AidListener *listener = &dc->listeners.entries[listener_index];
+        encrypted = listener->type == AID_IO_UDP && listener->enabled &&
+                    listener->opened && listener->fd >= 0 && listener->encryption_enabled;
+    }
+    pthread_mutex_unlock(&dc->listeners.mutex);
+    if (!encrypted)
+        return FALSE;
+
+    /* Libraries remain pinned through session-worker shutdown. The optional
+     * pure policy hook reads the plugin's immutable config and command; no
+     * network I/O, mutation or secrets are needed to make the decision. */
+    dlerror();
+    void *policy_address = dlsym(plugin->library_handle, AID_PLUGIN_ENCRYPTED_UDP_POLICY);
+    const char *symbol_error = dlerror();
+    AIDPluginEncryptedUdpPolicy policy = NULL;
+    _Static_assert(sizeof(policy) == sizeof(policy_address),
+                   "unsupported function pointer representation");
+    if (!symbol_error)
+        memcpy(&policy, &policy_address, sizeof(policy_address));
+    return policy && policy(plugin->plugin_state, operation->command, input) == 1;
+#else
+    (void)dc; (void)listener_index; (void)plugin; (void)operation; (void)input;
+    return FALSE;
+#endif
+}
+
 char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
                           const char *payload, gboolean privileged_at_enqueue,
                           gboolean *success)
@@ -519,7 +562,9 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
     gboolean privileged = privileged_at_enqueue &&
                           session->privilege_level == AID_PRIVILEGE_ENABLE;
     uint64_t session_id = session->session_id;
-    gboolean local_session = session->transport_type == AID_IO_UNIX;
+    AidIoType transport_type = session->transport_type;
+    int listener_index = session->listener_index;
+    gboolean local_session = transport_type == AID_IO_UNIX;
     pthread_mutex_unlock(&session->mutex);
 
     AidPlugin *plugin = NULL;
@@ -536,6 +581,9 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
         error = "% Insufficient privilege. Enter enable mode first.";
     else if ((operation->flags & AID_PLUGIN_LOCAL_ONLY) && !local_session)
         error = "% Plugin requires a local UNIX socket session.";
+    else if ((operation->flags & AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP) &&
+             !local_session && transport_type != AID_IO_UDP)
+        error = "% Plugin requires a local UNIX socket or explicitly permitted encrypted UDP.";
     if (error) {
         pthread_mutex_unlock(&dc->plugins.mutex);
         return strdup(error);
@@ -549,6 +597,13 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
     plugin->active_calls++;
     pthread_mutex_unlock(&dc->plugins.mutex);
 
+    if ((operation->flags & AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP) && !local_session &&
+        !encrypted_udp_permitted(dc, listener_index, plugin, operation, input)) {
+        pthread_mutex_lock(&dc->plugins.mutex);
+        plugin->active_calls--;
+        pthread_mutex_unlock(&dc->plugins.mutex);
+        return strdup("% Plugin requires a local UNIX socket or explicitly permitted encrypted UDP.");
+    }
     return execute_reserved(dc, plugin, operation, session_id, privileged,
                             input, input_length, success);
 }
@@ -575,7 +630,8 @@ char *aid_plugins_execute_ai(DaemonContext *dc, AidSession *session,
     const uint32_t required_flags = AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT;
     if (!dc->plugins.ai_tools_enabled || !operation || operation != requested_operation ||
         !plugin->enabled || (operation->flags & required_flags) != required_flags ||
-        (operation->flags & (AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_ONLY))) {
+        (operation->flags & (AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_ONLY |
+                             AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP))) {
         pthread_mutex_unlock(&dc->plugins.mutex);
         return strdup("% AI tool is unavailable or unauthorized.");
     }

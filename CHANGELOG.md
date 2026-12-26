@@ -1,3 +1,18 @@
+## 0.5.1-plugin-dev8 (development checkpoint)
+
+- ldap.so 0.1.1: default-off ALLOW_ENCRYPTED_UDP=Yes/No in the private
+  plugin configuration, usable in system and independent modes.
+- Permit manual privileged read-only LDAP operations on encrypted UDP
+  listeners only when opted in; reject plaintext UDP and serial regardless
+  of privilege. Preserve local UNIX access and the separate LDAP
+  authentication policy. AID1 is legacy CBC without integrity or replay
+  protection; warn when enabled. No write operations or AI dispatcher access.
+- Preserve ABI 1 layouts: add an opt-in transport flag and optional pure
+  policy hook; missing or denying hooks fail closed. Release the listener,
+  session and registry mutexes before invoking plugin code.
+- Test real encrypted UDP packets, plaintext denial, listener isolation,
+  privilege, independent/system configuration, and authentication policy.
+
 ## 0.5.1-plugin-dev7 (development checkpoint)
 
 - Add optional ldap.so 0.1.0: privileged local UNIX directory searches,

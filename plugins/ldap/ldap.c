@@ -1,9 +1,10 @@
-/* AID LDAP plugin: privileged, local and read-only in version 0.1.0. */
+/* AID LDAP plugin: privileged, read-only; optional legacy UDP reads. */
 #include "ldap_plugin.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static int initialize_without_host(void **plugin_state)
 {
@@ -23,8 +24,51 @@ int aid_plugin_initialize_with_host(void **plugin_state, const AIDPluginHost *ho
         return -1;
     }
     *plugin_state = context;
-    fprintf(stderr, "[LDAP-PLUGIN] initialized mode=%s, reads only; local UNIX sessions required\n",
-            context->config.use_system_ldap ? "system" : "independent");
+    fprintf(stderr, "[LDAP-PLUGIN] initialized mode=%s, reads only; encrypted UDP=%s\n",
+            context->config.use_system_ldap ? "system" : "independent",
+            context->config.allow_encrypted_udp ? "enabled (legacy AID1)" : "disabled");
+    if (context->config.allow_encrypted_udp)
+        fprintf(stderr, "[LDAP-PLUGIN] WARNING: legacy AID1 lacks authentication/replay protection; use only an independently protected network\n");
+    return 0;
+}
+
+/* The daemon calls this only after checking privilege and the actual UDP
+ * listener's encryption. Permit only existing read operations; future write
+ * verbs must not inherit this legacy transport exception. */
+__attribute__((visibility("default")))
+int aid_plugin_allow_encrypted_udp(const void *plugin_state, const char *command,
+                                   const char *input)
+{
+    const LdapPluginContext *context = plugin_state;
+    if (!context || !context->config.allow_encrypted_udp || !command ||
+        strcmp(command, "/ldap") || !input)
+        return 0;
+    while (isspace((unsigned char)*input)) ++input;
+    size_t length = strcspn(input, " \t\r\n");
+    if (!length) return 1;
+    static const char *read_commands[] = {
+        "help", "--help", "status", "rootdse", "search", "get", "tree", "schema"
+    };
+    for (size_t index = 0; index < sizeof(read_commands)/sizeof(read_commands[0]); ++index) {
+        const char *read_command = read_commands[index];
+        if (strlen(read_command) != length || strncmp(input, read_command, length))
+            continue;
+        if (!strcmp(read_command, "schema")) {
+            const char *name = input + length;
+            while (isspace((unsigned char)*name)) ++name;
+            /* Schema lookup accepts at most one identifier. Reserve potential
+             * write subcommands for the future authenticated implementation. */
+            if (strlen(name) > 128) return 0;
+            for (const unsigned char *character = (const unsigned char *)name;
+                 *character; ++character)
+                if (!isalnum(*character) && *character != '-' &&
+                    *character != '.' && *character != '_') return 0;
+            if (!strcasecmp(name, "add") || !strcasecmp(name, "modify") ||
+                !strcasecmp(name, "delete") || !strcasecmp(name, "import") ||
+                !strcasecmp(name, "rename") || !strcasecmp(name, "confirm")) return 0;
+        }
+        return 1;
+    }
     return 0;
 }
 
@@ -61,19 +105,22 @@ static int execute(void *plugin_state, AIDPluginIO *io)
     while (isspace((unsigned char)*arguments)) ++arguments;
     if (!*command || !strcmp(command, "--help") || !strcmp(command, "help")) {
         ldap_plugin_append(&request,
-            "LDAP administration (read-only; privileged local UNIX socket)\n"
+            "LDAP administration (read-only; privileged)\n"
             "  /ldap status                 Configuration status (no network)\n"
             "  /ldap rootdse                Directory capabilities\n"
             "  /ldap search (LDAP-filter)   Find matching DNs under base\n"
             "  /ldap get DN                 Read selected record attributes\n"
             "  /ldap tree [DN]              List direct children\n"
             "  /ldap schema [name]          Discover schema or look up a name\n"
-            "Writes, AI dispatch and schema modifications are not implemented.");
+            "Transport: local UNIX; encrypted UDP %s (legacy AID1).\n"
+            "Writes, AI dispatch and schema modifications are not implemented.",
+            context->config.allow_encrypted_udp ? "explicitly enabled" : "disabled");
         return 0;
     }
     if (!strcmp(command, "status") && !*arguments) {
-        ldap_plugin_append(&request, "LDAP plugin %s\nUSE_SYSTEM_LDAP=%s\nServer: ",
-                           LDAP_PLUGIN_VERSION, context->config.use_system_ldap ? "Yes" : "No");
+        ldap_plugin_append(&request, "LDAP plugin %s\nUSE_SYSTEM_LDAP=%s\nALLOW_ENCRYPTED_UDP=%s\nServer: ",
+                           LDAP_PLUGIN_VERSION, context->config.use_system_ldap ? "Yes" : "No",
+                           context->config.allow_encrypted_udp ? "Yes" : "No");
         ldap_plugin_value(&request, context->config.server_uri, strlen(context->config.server_uri));
         ldap_plugin_append(&request, "\nBase: ");
         ldap_plugin_value(&request, context->config.base_dn, strlen(context->config.base_dn));
@@ -93,8 +140,8 @@ static int execute(void *plugin_state, AIDPluginIO *io)
 
 static const AIDPluginOperation operations[] = {{
     .name = "ldap", .command = "/ldap",
-    .description = "Read-only directory administration; /ldap --help (local UNIX socket)",
-    .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_ONLY,
+    .description = "Read-only directory administration; /ldap --help (UNIX or opt-in encrypted UDP)",
+    .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP,
     .execute = execute
 }};
 

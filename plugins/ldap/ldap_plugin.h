@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define LDAP_PLUGIN_VERSION "0.1.0"
+#define LDAP_PLUGIN_VERSION "0.1.1"
 #define LDAP_PLUGIN_MAX_CONFIG 16384
 #define LDAP_PLUGIN_MAX_DN 2048
 #define LDAP_PLUGIN_MAX_FILTER 2048
@@ -15,6 +15,7 @@
 
 typedef struct {
     bool use_system_ldap;
+    bool allow_encrypted_udp; /* Explicit legacy read-only opt-in; default false. */
     char *server_uri;
     char *base_dn;
     char *lookup_bind_dn;

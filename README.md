@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev7 — LDAP administration development checkpoint
+# AID 0.5.1-plugin-dev8 — LDAP encrypted UDP opt-in
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -21,8 +21,12 @@ using /dns or automatic AI tools and the daemon host's configured resolver.
 It requires no API key or extra runtime library; use trusted clients and
 consider internal DNS disclosure before enabling automatic tools.
 The optional [LDAP administration module](plugins/ldap/README.md) adds
-privileged local UNIX directory search, record viewing, tree, RootDSE and
-schema discovery. USE_SYSTEM_LDAP=Yes inherits the existing lookup settings;
+privileged directory search, record viewing, tree, RootDSE and schema discovery.
+Local UNIX is supported by default; ALLOW_ENCRYPTED_UDP=Yes in the private
+plugin config explicitly permits read-only access on an encrypted UDP listener.
+Plaintext UDP and serial are always rejected. AID1 is legacy encryption without
+message authentication or replay protection; use an independently protected
+network. USE_SYSTEM_LDAP=Yes inherits the existing lookup settings;
 No selects an independent verified-TLS directory. This version is read-only
 and manual-only; no directory writes or AI access.
 

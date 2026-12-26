@@ -1,6 +1,6 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev7 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev8 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
 [recipes setup](plugins/recipes/README.md), [DNS setup](plugins/dns/README.md),
@@ -193,6 +193,16 @@ and descriptor layout are independent; ABI 1 descriptors/IO are unchanged.
 The AID_PLUGIN_LOCAL_ONLY operation flag requires both manual and privileged
 flags, rejects AI metadata, and is enforced by the daemon on UNIX sessions.
 Older daemons reject the new flag rather than permitting the command.
+Dev8 adds AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP, an alternative to LOCAL_ONLY
+for manual privileged operations only. UNIX is accepted; plaintext UDP and
+serial are rejected. For UDP, the daemon checks the live listener encryption
+state under its mutex, then releases the mutex before consulting the optional
+exported aid_plugin_allow_encrypted_udp policy hook. Its exact SDK signature
+is in include/aid_plugin.h; it must return exactly 1 to allow the operation.
+A missing hook or any other return value denies access. The pure hook uses
+immutable plugin configuration and input, without I/O or state mutation.
+This does not make AID1 authenticated encryption; the LDAP plugin restricts
+this default-off exception to read commands. ABI 1 layouts remain unchanged.
 
 The registry mutex protects enable state and active-call counters.
 The session mutex protects session state and authorization. No plugin callback
@@ -205,8 +215,8 @@ is retained according to the usual session history rules.
 ## Writing a plugin
 
 Use a shared library built for the daemon's CPU architecture and instantiate
-a static, immutable AIDPluginDescriptor. Export exactly the SDK entry
-function aid_plugin_get_descriptor; additional private symbols can be static.
+a static, immutable AIDPluginDescriptor. Export the SDK entry function aid_plugin_get_descriptor and any documented
+optional hooks the module implements; additional private symbols can be static.
 A plugin may initialize private state and release it after the daemon's workers
 join. See the SDK header for ownership and thread-safety details.
 
@@ -390,9 +400,10 @@ provider support and UNIX/serial tests still need target-system verification.
 9. [DNS](plugins/dns/README.md): 0.5.1-plugin-dev6; read-only record lookups,
    IPv4/IPv6 reverse DNS, SRV, TTLs, response codes and bounded UDP/TCP
    transport with automatic AI dispatch.
-10. [LDAP administration](plugins/ldap/README.md): 0.5.1-plugin-dev7; separate
-    privileged local read-only directory queries, system or independent
-    config, schema discovery. Keep authentication in the core LDAP worker.
+10. [LDAP administration](plugins/ldap/README.md): 0.5.1-plugin-dev8; separate
+    privileged read-only directory queries, system or independent config,
+    schema discovery, local UNIX or explicitly enabled legacy encrypted UDP.
+    Keep authentication in the core LDAP worker; no plaintext UDP or serial.
     Staged writes, explicit confirmation and schema updates are next.
 11. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.

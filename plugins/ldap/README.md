@@ -1,11 +1,12 @@
-# LDAP administration plugin 0.1.0
+# LDAP administration plugin 0.1.1
 
-AID 0.5.1-plugin-dev7 adds a native, optional, **read-only** directory
+AID 0.5.1-plugin-dev7 introduced a native, optional, **read-only** directory
 administration module for Samba AD / Active Directory and OpenLDAP.
 It is separate from the existing [LDAP authentication worker](../../README-LDAP.md).
 There are no additional resident worker threads and no external AI calls.
 The module binds on demand on the current session worker and releases the
-connection when the request ends.
+connection when the request ends. Dev8 adds an explicit, default-off opt-in
+for read-only administrative commands over legacy encrypted UDP.
 
 ## Build and install
 
@@ -18,7 +19,7 @@ LDAP authentication. The module itself only links libldap and liblber.
     make PREFIX=/usr PYTHON=python3.11 test-ldap-plugin
 
 The daemon binary must also be upgraded for the optional host configuration
-hook and local-only command flag. Existing ABI 1 plugins need no changes.
+hook and transport policy flag. Existing ABI 1 plugins need no changes.
 Stop the daemon before replacing a loaded shared library. Use the same
 PREFIX and PLUGIN_DIR as the installed service:
 
@@ -55,14 +56,18 @@ For customization, the example is installed under
     install -d -m 700 /etc/aid/plugins
     install -m 600 /usr/share/aid/ldap-plugin.conf.example /etc/aid/plugins/ldap.conf
 
-In system mode, the only additional supported key is max_search_results (1–100).
+In system mode, the additional supported keys are max_search_results (1–100)
+and ALLOW_ENCRYPTED_UDP (Yes/No, default No). The latter also works in
+independent mode.
 
     USE_SYSTEM_LDAP=Yes
+    ALLOW_ENCRYPTED_UDP=No
     max_search_results=25
 
 For a separate directory, explicitly select independent mode:
 
     USE_SYSTEM_LDAP=No
+    ALLOW_ENCRYPTED_UDP=No
     server_uri=ldap://directory.example.org:389/
     base_dn=DC=example,DC=org
     lookup_bind_dn=CN=aid-lookup,OU=Services,DC=example,DC=org
@@ -142,11 +147,47 @@ Names are limited to 128 letters/digits/dot/hyphen/underscore. Large output
 is truncated with a clear indication; use a specific schema name. All
 operations return directory data, not synthesized AI answers.
 
-The plugin is manual-only and privileged. The daemon rejects invocation
-on UDP and serial even in AID# mode. The client must use a trusted local
-UNIX socket (or SSH to one) and authenticate with /enable; keep socket
-permissions restrictive. Directory query results are not included in AI
-tool schemas or chat history. Do not paste confidential output into AI chat.
+## Optional encrypted UDP access
+
+The plugin is manual-only and privileged. It is available on trusted local
+UNIX sockets by default. **Plaintext UDP and all serial transports are
+always denied**, including privileged sessions. To allow read-only LDAP
+commands from an encrypted UDP listener, edit the existing private
+/etc/aid/plugins/ldap.conf (do not overwrite independent-mode settings):
+
+    ALLOW_ENCRYPTED_UDP=Yes
+
+Restart AID. This setting is independent of USE_SYSTEM_LDAP and the
+daemon's [ldap] authentication policy. With LDAP-based /enable authentication,
+the daemon's [ldap] section must also explicitly permit legacy encrypted
+authentication:
+
+    allow_legacy_encrypted=true
+
+Use the encrypted listener (5556 in the Jakku example), with the shared
+transport key configured in the client, and opt in to legacy LDAP credential
+transport using the native client:
+
+    aid-text-client --host jakku.gigaware.lan --port 5556 --timeout 60 --encrypt --allow-legacy-ldap
+
+After /enable and successful authentication, /ldap status reports the
+plugin's encrypted UDP setting. Use the commands above as usual. The
+daemon checks the actual listener and plugin policy, not just the port
+number. The other UDP listener remains usable for ordinary plaintext chat
+but cannot invoke the LDAP plugin. Setting ALLOW_ENCRYPTED_UDP=No again
+and restarting restores local-only access.
+
+**Security limitation:** OpenSSL AES-256-CBC in the AID1 wire format
+provides encryption but no cryptographic packet authentication or replay
+protection. The legacy opt-in is intended only for an independently
+protected, trusted network, e.g. a secured VPN. Do not expose it directly
+to the Internet; prefer UNIX over SSH for real credentials. All future
+record/schema mutation commands require a separate security design and
+must not inherit this legacy UDP exception. Keep directory TLS verification
+and restrictive read-only lookup ACLs in both configuration modes.
+
+Directory query results are not included in AI tool schemas or chat history.
+Do not paste confidential output into AI chat.
 
 ## Verification and future roadmap
 
@@ -155,11 +196,14 @@ fixtures, plus the real daemon for privilege/transport checks when native
 plugins are compiled in. Tests cover both config modes, verified StartTLS and
 LDAPS, CA refusal, failed binds, bounded output, schema discovery, concurrent
 worker-local calls, no write operations, and secret-free diagnostics.
+Encrypted UDP tests use real AID1 packets and verify default denial, opt-in,
+plaintext rejection, listener separation, privilege, no auth-policy bypass,
+and denial of write verbs.
 The UNIX end-to-end test is skipped only when AF_UNIX is unavailable or
 explicitly disabled for the testing environment. Test actual Samba/OpenLDAP
 schemas and delegated ACLs on a development directory before production use.
 
-0.1.0 contains no record or schema write API and no AI dispatch. Later releases
+0.1.1 contains no record or schema write API and no AI dispatch. Later releases
 will introduce staged add/modify/delete/rename and LDIF import, then schema
 administration. A pending change must be reviewed and explicitly confirmed
 by the human in the same authorized session; automatic AI calls will never

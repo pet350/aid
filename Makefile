@@ -148,10 +148,14 @@ install-ldap-plugin: plugin-ldap
 	install -Dm755 plugins/ldap/ldap.so $(DESTDIR)$(PLUGIN_DIR)/ldap.so
 	install -Dm644 plugins/ldap/ldap.conf.example $(DESTDIR)$(PREFIX)/share/aid/ldap-plugin.conf.example
 test-ldap-plugin: plugin-ldap
-	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_plugin.py plugins/ldap/ldap.so $(LDAP_PLUGIN_DAEMON)
+	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_plugin.py plugins/ldap/ldap.so $(LDAP_PLUGIN_DAEMON) $(LDAP_PLUGIN_CRYPTO)
 ifeq ($(WITH_PLUGINS),1)
 LDAP_PLUGIN_DAEMON = ./$(TARGET)
-test-ldap-plugin: $(TARGET) $(KEYGEN)
+LDAP_PLUGIN_CRYPTO = tests/build/ldap-plugin-crypto.so
+test-ldap-plugin: $(TARGET) $(KEYGEN) $(LDAP_PLUGIN_CRYPTO)
+$(LDAP_PLUGIN_CRYPTO): src/crypto.c src/crypto.h
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) -Isrc -fPIC -shared -o $@ src/crypto.c -lcrypto
 endif
 ifeq ($(WITH_LDAP),1)
 test: test-ldap-plugin
