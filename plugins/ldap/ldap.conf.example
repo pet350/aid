@@ -1,4 +1,4 @@
-# AID LDAP administration plugin 0.1.1, startup snapshot.
+# AID LDAP administration plugin 0.2.0, startup snapshot.
 # Install as /etc/aid/plugins/ldap.conf with mode 0600 if customization
 # is needed. No file is required for system mode.
 USE_SYSTEM_LDAP=Yes
@@ -6,6 +6,8 @@ max_search_results=25
 # Local UNIX always permitted after /enable. Legacy encrypted UDP reads
 # require an explicit opt-in, and should run inside a protected network.
 ALLOW_ENCRYPTED_UDP=No
+# Opt in only if directory read results may be sent to the configured AI provider.
+ALLOW_AI_READ=No
 
 # Independent directory: change USE_SYSTEM_LDAP to No and uncomment
 # the connection options below. Do not mix system and independent options.
@@ -18,4 +20,4 @@ ALLOW_ENCRYPTED_UDP=No
 # search_scope=sub
 
 # TLS verification is mandatory, referrals and alias dereferencing are off.
-# No write or AI dispatch settings exist in this read-only release.
+# No write operations exist in this read-only release.

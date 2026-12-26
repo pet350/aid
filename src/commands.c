@@ -362,6 +362,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
             response = strdup("Enable authentication is not configured.\n");
         } else if (aid_password_verify(password, daemon_context->security.enable_password_hash)) {
             pthread_mutex_lock(&session->mutex);
+            if (session->privilege_level != AID_PRIVILEGE_ENABLE) ++session->auth.generation;
             session->privilege_level = AID_PRIVILEGE_ENABLE;
             pthread_mutex_unlock(&session->mutex);
             response = strdup("Privileged mode enabled.\nAID#");
@@ -373,6 +374,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
     } else if (!strcmp(command, "/disable")) {
         pthread_mutex_lock(&session->mutex);
         gboolean was_privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
+        ++session->auth.generation;
         session->privilege_level = AID_PRIVILEGE_USER;
         pthread_mutex_unlock(&session->mutex);
         response = strdup(was_privileged ? "User mode.\nAID>" : "Already in user mode.\nAID>");

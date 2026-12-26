@@ -1,9 +1,10 @@
-# LDAP administration plugin 0.1.1
+# LDAP administration plugin 0.2.0
 
 AID 0.5.1-plugin-dev7 introduced a native, optional, **read-only** directory
 administration module for Samba AD / Active Directory and OpenLDAP.
 It is separate from the existing [LDAP authentication worker](../../README-LDAP.md).
-There are no additional resident worker threads and no external AI calls.
+There are no additional resident worker threads. Manual commands never
+call the AI provider. Dev9 adds optional, default-off AI read tools.
 The module binds on demand on the current session worker and releases the
 connection when the request ends. Dev8 adds an explicit, default-off opt-in
 for read-only administrative commands over legacy encrypted UDP.
@@ -12,7 +13,8 @@ for read-only administrative commands over legacy encrypted UDP.
 
 Use the OpenLDAP development package (openldap2-devel on SUSE; libldap2-dev
 or libldap-dev on Debian-based distributions) already needed for AID's
-LDAP authentication. The module itself only links libldap and liblber.
+LDAP authentication. The module links libldap, liblber and json-c
+(already a daemon dependency).
 
     make -j$(nproc) PREFIX=/usr
     make PREFIX=/usr plugin-ldap
@@ -49,25 +51,25 @@ If the daemon's LDAP subsystem is disabled or unavailable, the plugin will
 not initialize in system mode. It never silently switches servers or binds
 anonymously.
 
-For customization, the example is installed under
-`/usr/share/aid/ldap-plugin.conf.example`. Copy it to
-`/etc/aid/plugins/ldap.conf` with private permissions:
+The install-ldap-plugin target installs the example under
+`/usr/share/aid/ldap-plugin.conf.example` and creates
+`/etc/aid/plugins/ldap.conf` with mode 0600 if absent. It never overwrites
+an existing config. The default path can be staged via DESTDIR and SYSCONFDIR.
+Edit the existing private config for customization.
 
-    install -d -m 700 /etc/aid/plugins
-    install -m 600 /usr/share/aid/ldap-plugin.conf.example /etc/aid/plugins/ldap.conf
-
-In system mode, the additional supported keys are max_search_results (1–100)
-and ALLOW_ENCRYPTED_UDP (Yes/No, default No). The latter also works in
-independent mode.
+Both system and independent mode support max_search_results (1–100),
+ALLOW_ENCRYPTED_UDP and ALLOW_AI_READ (both Yes/No, default No).
 
     USE_SYSTEM_LDAP=Yes
     ALLOW_ENCRYPTED_UDP=No
+    ALLOW_AI_READ=No
     max_search_results=25
 
 For a separate directory, explicitly select independent mode:
 
     USE_SYSTEM_LDAP=No
     ALLOW_ENCRYPTED_UDP=No
+    ALLOW_AI_READ=No
     server_uri=ldap://directory.example.org:389/
     base_dn=DC=example,DC=org
     lookup_bind_dn=CN=aid-lookup,OU=Services,DC=example,DC=org
@@ -123,6 +125,7 @@ client on its local UNIX socket:
     AID# /ldap search (sAMAccountName=pete)
     AID# /ldap tree
     AID# /ldap tree OU=GigaWeston,DC=gigaware,DC=lan
+    AID# /ldap tree OU=Users,OU=GigaWeston
     AID# /ldap get CN=pete,OU=Users,OU=GigaWeston,DC=gigaware,DC=lan
     AID# /ldap schema
     AID# /ldap schema sAMAccountName
@@ -134,9 +137,10 @@ the inherited user scope or independently configured search_scope.
 Tree lists one level of children; get uses base-object scope and returns
 a curated attribute list (names, object classes, membership and common
 contact fields), not all attributes or password material. Tree/get DNs
-must have the configured base suffix; parsed attribute names are compared
-case-insensitively, but suffix values must match exactly. Use the configured
-base DN spelling. Directory ACLs are the actual data-access boundary, not
+can be full DNs with the configured base suffix or relative CN/OU/UID DNs,
+which are resolved below the configured base. Full out-of-base DNs with DC
+components are rejected. Parsed attribute names are compared case-insensitively,
+but suffix values must match exactly. Use the configured base DN spelling. Directory ACLs are the actual data-access boundary, not
 the suffix check.
 
 Schema discovery reads RootDSE, then uses the advertised schemaNamingContext
@@ -149,7 +153,7 @@ operations return directory data, not synthesized AI answers.
 
 ## Optional encrypted UDP access
 
-The plugin is manual-only and privileged. It is available on trusted local
+The plugin is privileged, including its optional AI read operation. It is available on trusted local
 UNIX sockets by default. **Plaintext UDP and all serial transports are
 always denied**, including privileged sessions. To allow read-only LDAP
 commands from an encrypted UDP listener, edit the existing private
@@ -186,8 +190,47 @@ record/schema mutation commands require a separate security design and
 must not inherit this legacy UDP exception. Keep directory TLS verification
 and restrictive read-only lookup ACLs in both configuration modes.
 
-Directory query results are not included in AI tool schemas or chat history.
-Do not paste confidential output into AI chat.
+## Optional AI read access (dev9)
+
+Keep ALLOW_AI_READ=No to restrict LDAP to manual /ldap commands. To allow
+automatic directory queries, edit the private LDAP plugin config:
+
+    ALLOW_AI_READ=Yes
+
+Also set ai_tools_enabled=true in the global section of aid.conf, restart AID,
+and authenticate with /enable. For encrypted UDP the separate opt-in described
+above is still required. /ldap status reports both plugin settings. The model
+does not acquire privileged access just because it asks for LDAP. User EXEC,
+plaintext UDP and serial cannot advertise or dispatch LDAP AI tools.
+
+Example requests after successful /enable:
+
+    List users in OU=Users,OU=GigaWeston.
+    Look up the record for sAMAccountName pete.
+    Show the schema definition for sAMAccountName.
+
+The dedicated ldap_read operation permits only search, get, tree, schema and
+rootdse. The model can specify a bounded search filter and optional search
+base within the configured directory; get uses a curated attribute list.
+No server/credential overrides, arbitrary attribute selection, add, modify,
+delete, rename, LDIF import or schema modification exist. Access is limited
+by the same entry/output bounds and read-only bind ACLs as manual commands,
+plus the daemon's four-call tool budget.
+
+**Disclosure:** enabling this setting allows actual directory results to be
+sent to the configured AI provider. Review its data handling and your LDAP
+ACLs first. Read-only does not mean confidentiality. All turns advertising
+restricted read tools are excluded from AID rolling conversation history,
+even if the model makes no LDAP call. Privilege is checked at enqueue,
+catalog, dispatch and final delivery; /disable invalidates pending restricted
+responses even after re-enable. Disabling the plugin denies further calls.
+Neither mechanism can retrieve data already sent to the provider or shown
+to a client; client/provider-side storage is outside the daemon's control.
+Manual LDAP results are not sent to the provider. Avoid pasting confidential
+directory output into ordinary chat.
+
+The same rules apply to Gemini and supported OpenAI-compatible providers.
+Set ALLOW_AI_READ=No and restart to return to manual-only operation.
 
 ## Verification and future roadmap
 
@@ -203,7 +246,11 @@ The UNIX end-to-end test is skipped only when AF_UNIX is unavailable or
 explicitly disabled for the testing environment. Test actual Samba/OpenLDAP
 schemas and delegated ACLs on a development directory before production use.
 
-0.1.1 contains no record or schema write API and no AI dispatch. Later releases
+Dev9 adds mock-provider end-to-end tests with real LDAP TLS and encrypted UDP,
+including default denial, transport restrictions, invalid read actions,
+revocation, queued privilege and history exclusion.
+
+0.2.0 contains no record or schema write API. Later releases
 will introduce staged add/modify/delete/rename and LDIF import, then schema
 administration. A pending change must be reviewed and explicitly confirmed
 by the human in the same authorized session; automatic AI calls will never

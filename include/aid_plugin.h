@@ -16,20 +16,31 @@
 #define AID_PLUGIN_PRIVILEGED    (1u << 1)
 /* AI-callable metadata; automatic dispatch also requires AI_JSON_INPUT. */
 #define AID_PLUGIN_AI_CALLABLE   (1u << 2)
-/* Opt in to structured JSON input for automatic (non-privileged) calls.
+/* Opt in to structured JSON input for automatic calls. Ordinary calls are
+ * non-privileged; restricted reads require a separate flag and policy.
  * For a dual-purpose operation, manual input remains CLI text; AI input
  * is a serialized JSON object. An AI-only operation is also valid. */
 #define AID_PLUGIN_AI_JSON_INPUT (1u << 3)
-/* Manual, privileged commands limited to local UNIX stream sessions. */
+/* Privileged operations limited to local UNIX stream sessions. */
 #define AID_PLUGIN_LOCAL_ONLY    (1u << 4)
-/* Manual privileged commands on UNIX, or encrypted UDP with an explicit
+/* Privileged operations on UNIX, or encrypted UDP with an explicit
  * per-plugin policy. Legacy AID1 encryption does not authenticate packets.
- * A missing policy hook or any return other than 1 denies UDP dispatch. */
+ * A missing policy hook or any return other than 1 denies UDP dispatch.
+ * For a restricted AI catalog check, input is NULL. */
 #define AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP (1u << 5)
 #define AID_PLUGIN_ENCRYPTED_UDP_POLICY "aid_plugin_allow_encrypted_udp"
 typedef int (*AIDPluginEncryptedUdpPolicy)(const void *plugin_state,
                                            const char *command,
                                            const char *input);
+
+/* Explicit privileged AI-only read operation. Requires AI_CALLABLE,
+ * AI_JSON_INPUT, PRIVILEGED and exactly one of the transport flags above.
+ * Catalog and dispatch require a pure per-plugin policy hook returning 1.
+ * Never use this flag for a mutating operation.
+ * Restricted turns are not retained in daemon conversation history. */
+#define AID_PLUGIN_AI_RESTRICTED_READ (1u << 6)
+#define AID_PLUGIN_AI_READ_POLICY "aid_plugin_allow_ai_read"
+typedef int (*AIDPluginAIReadPolicy)(const void *plugin_state, const char *command);
 
 /* Optional startup hook; the descriptor layout and ABI 1 remain unchanged.
  * Host and referenced strings are borrowed for the duration of initialization

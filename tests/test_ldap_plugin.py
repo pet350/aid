@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """LDAP admin plugin: real libldap with disposable loopback TLS BER fixtures."""
 import concurrent.futures
+import json
 import ctypes as C
 import os
 from pathlib import Path
@@ -156,6 +157,9 @@ class Directory(socketserver.BaseRequestHandler):
                         entry(sock, identifier, ENTRY, {b"cn": [b"Alice"],
                               b"description": [b"unsafe\x1b[31m\n" + b"x" * 12000],
                               b"userPassword": [b"not-for-output"]})
+                    elif base == b"OU=Users," + BASE:
+                        assert scope in (b"\x01", b"\x02")
+                        entry(sock, identifier, ENTRY, {})
                     elif base == BASE:
                         assert scope in (b"\x01", b"\x02")
                         entry(sock, identifier, GROUP if b"aid-admins" in filter_value else ENTRY, {})
@@ -220,12 +224,12 @@ def module_init(module, host):
     return result, state
 
 
-def invoke(descriptor, state, command, privileged=True, capacity=8193):
+def invoke(descriptor, state, command, privileged=True, capacity=8193, operation=0):
     raw = command.encode()
     output = C.create_string_buffer(capacity)
-    io = PluginIO(C.sizeof(PluginIO), 1, int(privileged), b"/ldap", raw, len(raw),
+    io = PluginIO(C.sizeof(PluginIO), 1, int(privileged), b"/ldap" if operation == 0 else b"/ldap_read", raw, len(raw),
                   output, capacity, 0)
-    code = descriptor.operations[0].execute(state, C.byref(io))
+    code = descriptor.operations[operation].execute(state, C.byref(io))
     assert io.output_length == len(output.value) < capacity
     return code, output.value.decode("ascii")
 
@@ -454,10 +458,13 @@ def main():
     module.aid_plugin_get_descriptor.restype = C.POINTER(Descriptor)
     descriptor = module.aid_plugin_get_descriptor().contents
     assert descriptor.abi_version == 1 and descriptor.operations[0].flags == 35
+    assert descriptor.operation_count == 2 and descriptor.operations[1].flags == 110
     module.aid_plugin_initialize_with_host.argtypes = [C.POINTER(C.c_void_p), C.POINTER(Host)]
     module.aid_plugin_initialize_with_host.restype = C.c_int
     module.aid_plugin_allow_encrypted_udp.argtypes = [C.c_void_p, C.c_char_p, C.c_char_p]
     module.aid_plugin_allow_encrypted_udp.restype = C.c_int
+    module.aid_plugin_allow_ai_read.argtypes = [C.c_void_p, C.c_char_p]
+    module.aid_plugin_allow_ai_read.restype = C.c_int
     assert descriptor.initialize(C.byref(C.c_void_p())) != 0
     with tempfile.TemporaryDirectory(prefix="aid-directory-plugin-") as directory:
         root = Path(directory)
@@ -486,17 +493,23 @@ def main():
             try:
                 expect(descriptor, state, "status", "USE_SYSTEM_LDAP=Yes")
                 expect(descriptor, state, "status", "ALLOW_ENCRYPTED_UDP=No")
+                expect(descriptor, state, "status", "ALLOW_AI_READ=No")
+                assert not module.aid_plugin_allow_ai_read(state, b"/ldap_read")
+                assert invoke(descriptor, state, '{"action":"rootdse"}', operation=1)[0] != 0
                 assert module.aid_plugin_allow_encrypted_udp(state, b"/ldap", b"status") == 0
                 assert len(BINDS) == before
                 expect(descriptor, state, "rootdse", "schemaNamingContext")
                 expect(descriptor, state, "search (cn=Alice)", ENTRY.decode())
                 expect(descriptor, state, "tree", ENTRY.decode())
+                expect(descriptor, state, "tree OU=Users", ENTRY.decode())
+                assert QUERIES[-1][0] == b"OU=Users," + BASE
                 output = expect(descriptor, state, "get " + ENTRY.decode(), "Output limit reached")
                 assert "\x1b" not in output and "\\1B" in output and "not-for-output" not in output
                 expect(descriptor, state, "schema cn", "attributeID: 2.5.4.3")
                 expect(descriptor, state, "search (cn=many)", "Partial LDAP results")
                 before = len(BINDS)
                 expect(descriptor, state, "get CN=outside,DC=other", "within the configured base", -1)
+                expect(descriptor, state, "tree OU=Users,DC=other", "within the configured base", -1)
                 expect(descriptor, state, "schema *)(cn=*)", "invalid arguments", -1)
                 expect(descriptor, state, "add anything", "invalid arguments", -1)
                 assert invoke(descriptor, state, "status", privileged=False)[0] != 0
@@ -533,11 +546,25 @@ def main():
                 expect(descriptor, state, "rootdse", "Invalid credentials", -1)
             finally:
                 descriptor.shutdown(state)
-            plugin_config.write_text("USE_SYSTEM_LDAP=Yes\nALLOW_ENCRYPTED_UDP=Yes\n")
+            server.starttls = False
+            plugin_config.write_text("USE_SYSTEM_LDAP=Yes\nALLOW_ENCRYPTED_UDP=Yes\nALLOW_AI_READ=Yes\n")
             rc, state = module_init(module, host)
             assert rc == 0
             try:
                 expect(descriptor, state, "status", "ALLOW_ENCRYPTED_UDP=Yes")
+                expect(descriptor, state, "status", "ALLOW_AI_READ=Yes")
+                assert module.aid_plugin_allow_ai_read(state, b"/ldap_read") == 1
+                assert module.aid_plugin_allow_ai_read(state, b"/ldap") == 0
+                assert module.aid_plugin_allow_encrypted_udp(state, b"/ldap_read", None) == 1
+                rc, output = invoke(descriptor, state, json.dumps({"action":"search", "dn":"OU=Users", "filter":"(cn=Alice)"}), operation=1)
+                assert rc == 0 and ENTRY.decode() in output and QUERIES[-1][0] == b"OU=Users," + BASE
+                before = len(BINDS)
+                for arguments in ({"action":"modify", "dn":"OU=Users"}, {"action":"get", "dn":"CN=outside,DC=other"},
+                                  {"action":"search", "dn":"OU=Users", "filter":"(cn=Alice)", "server":"ldap://other"},
+                                  {"action":"rootdse", "dn":"OU=Users"}, {"action":"search", "filter":"(cn=Alice)", "attributes":"*"}):
+                    assert invoke(descriptor, state, json.dumps(arguments), operation=1)[0] != 0
+                assert invoke(descriptor, state, '{"action":"rootdse"}', operation=1, privileged=False)[0] != 0
+                assert len(BINDS) == before
                 for command in (b"status", b"search (cn=Alice)", b"schema cn", b"tree"):
                     assert module.aid_plugin_allow_encrypted_udp(state, b"/ldap", command) == 1
                 for command in (b"add", b"delete", b"modify", b"schema add", b"schema ADD",
@@ -548,6 +575,8 @@ def main():
                 descriptor.shutdown(state)
             for invalid in ("USE_SYSTEM_LDAP=Yes\nserver_uri=ldap://localhost\n",
                             "ALLOW_ENCRYPTED_UDP=maybe\n",
+                            "ALLOW_AI_READ=maybe\n",
+                            "ALLOW_AI_READ=Yes\nALLOW_AI_READ=No\n",
                             "ALLOW_ENCRYPTED_UDP=Yes\nALLOW_ENCRYPTED_UDP=No\n",
                             "USE_SYSTEM_LDAP=Yes\nUSE_SYSTEM_LDAP=No\n",
                             "unknown=1\n", "USE_SYSTEM_LDAP=No\n"):
@@ -557,6 +586,7 @@ def main():
             plugin_config.chmod(0o644)
             assert module_init(module, host)[0] != 0
             plugin_config.chmod(0o600)
+            server.starttls = True
             if len(sys.argv) > 2:
                 daemon = Path(sys.argv[2]).resolve()
                 crypto = Aid1(Path(sys.argv[3]).resolve())

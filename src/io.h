@@ -17,6 +17,8 @@ int aid_io_listener_add(DaemonContext *daemon_context, const char *type, const c
 int aid_io_listener_stop(DaemonContext *daemon_context, const char *name);
 int aid_io_listener_reset(DaemonContext *daemon_context, const char *name);
 int aid_io_service(DaemonContext *daemon_context, int timeout_ms);
+int aid_io_send_restricted(DaemonContext *dc, AidSession *session, const char *response,
+                           guint64 auth_generation);
 int aid_io_send_session(DaemonContext *daemon_context, AidSession *session, const char *response);
 void aid_io_close(DaemonContext *daemon_context);
 

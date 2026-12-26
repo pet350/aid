@@ -1,5 +1,6 @@
 CC ?= gcc
 PREFIX ?= /usr/local
+SYSCONFDIR ?= /etc
 PYTHON ?= python3
 # Optional daemon subsystems are enabled by default.
 # Override at build time: make WITH_LDAP=0 WITH_PLUGINS=0
@@ -143,16 +144,27 @@ LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ld
 LDAP_PLUGIN_HEADERS = plugins/ldap/ldap_plugin.h include/aid_plugin.h
 plugin-ldap: plugins/ldap/ldap.so
 plugins/ldap/ldap.so: $(LDAP_PLUGIN_SRC) $(LDAP_PLUGIN_HEADERS)
-	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(LDAP_PLUGIN_SRC) -lldap -llber
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(LDAP_PLUGIN_SRC) -lldap -llber $(shell pkg-config --libs json-c)
 install-ldap-plugin: plugin-ldap
 	install -Dm755 plugins/ldap/ldap.so $(DESTDIR)$(PLUGIN_DIR)/ldap.so
 	install -Dm644 plugins/ldap/ldap.conf.example $(DESTDIR)$(PREFIX)/share/aid/ldap-plugin.conf.example
+	@set -e; dir="$(DESTDIR)$(SYSCONFDIR)/aid/plugins"; \
+	if test ! -d "$$dir"; then install -d -m 700 "$$dir"; fi; \
+	if test ! -e "$$dir/ldap.conf" && test ! -L "$$dir/ldap.conf"; then \
+	    (umask 077; set -C; cat plugins/ldap/ldap.conf.example > "$$dir/ldap.conf"); \
+	fi
 test-ldap-plugin: plugin-ldap
 	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_plugin.py plugins/ldap/ldap.so $(LDAP_PLUGIN_DAEMON) $(LDAP_PLUGIN_CRYPTO)
 ifeq ($(WITH_PLUGINS),1)
 LDAP_PLUGIN_DAEMON = ./$(TARGET)
 LDAP_PLUGIN_CRYPTO = tests/build/ldap-plugin-crypto.so
-test-ldap-plugin: $(TARGET) $(KEYGEN) $(LDAP_PLUGIN_CRYPTO)
+test-ldap-plugin: test-ldap-ai
+.PHONY: test-ldap-ai
+test-ldap-ai: plugin-ldap $(TARGET) $(KEYGEN) $(LDAP_PLUGIN_CRYPTO) tests/build/ldap-ai-fixture.so
+	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_ai.py ./$(TARGET) plugins/ldap/ldap.so $(LDAP_PLUGIN_CRYPTO) tests/build/ldap-ai-fixture.so
+tests/build/ldap-ai-fixture.so: tests/ldap_ai_fixture.c include/aid_plugin.h
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 $(LDAP_PLUGIN_CRYPTO): src/crypto.c src/crypto.h
 	mkdir -p tests/build
 	$(CC) $(CFLAGS) -Isrc -fPIC -shared -o $@ src/crypto.c -lcrypto

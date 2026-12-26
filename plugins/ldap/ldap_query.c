@@ -83,6 +83,39 @@ done:
     return matches;
 }
 
+/* Accept a full DN within the configured suffix, or an unambiguous relative
+ * CN/OU/UID path. Never reinterpret an outside domain DN as a relative path. */
+static bool resolve_dn(const char *input, const char *base, char *resolved, size_t capacity)
+{
+    size_t length = strlen(input);
+    if (!length || length > LDAP_PLUGIN_MAX_DN) return false;
+    if (is_under_base(input, base)) {
+        if (length >= capacity) return false;
+        memcpy(resolved, input, length + 1);
+        return true;
+    }
+    LDAPDN parsed = NULL;
+    if (ldap_str2dn(input, &parsed, LDAP_DN_FORMAT_LDAPV3) != LDAP_SUCCESS || !parsed) {
+        if (parsed) ldap_dnfree(parsed);
+        return false;
+    }
+    bool relative = parsed[0] != NULL;
+    for (size_t index = 0; parsed[index] && relative; ++index) {
+        for (size_t member = 0; parsed[index][member]; ++member) {
+            const struct berval *attribute = &parsed[index][member]->la_attr;
+            if (!((attribute->bv_len == 2 &&
+                   (!strncasecmp(attribute->bv_val, "cn", 2) ||
+                    !strncasecmp(attribute->bv_val, "ou", 2))) ||
+                  (attribute->bv_len == 3 && !strncasecmp(attribute->bv_val, "uid", 3))))
+                relative = false;
+        }
+    }
+    ldap_dnfree(parsed);
+    if (!relative || length + strlen(base) + 2 > capacity) return false;
+    snprintf(resolved, capacity, "%s,%s", input, base);
+    return is_under_base(resolved, base);
+}
+
 static char *root_attribute(LDAP *connection, LDAPMessage *result, const char *attribute)
 {
     LDAPMessage *entry = ldap_first_entry(connection, result);
@@ -228,11 +261,12 @@ static int query_schema(const LdapPluginContext *context, LdapRequestContext *re
     return report_result(request, result, status, schema_openldap_attributes, name, 1);
 }
 
-int ldap_plugin_query(const LdapPluginContext *context, LdapRequestContext *request,
-                      const char *command, const char *arguments)
+int ldap_plugin_query_at(const LdapPluginContext *context, LdapRequestContext *request,
+                         const char *command, const char *arguments, const char *search_base)
 {
     const LdapPluginConfig *config = &context->config;
     const char *base = config->base_dn;
+    char resolved[LDAP_PLUGIN_MAX_DN + 1];
     int scope = config->search_scope;
     const char *filter = "(objectClass=*)";
     char **attributes = dn_only;
@@ -241,12 +275,12 @@ int ldap_plugin_query(const LdapPluginContext *context, LdapRequestContext *requ
 
     if (!strcmp(command, "get") || !strcmp(command, "tree")) {
         bool get = !strcmp(command, "get");
-        if (*arguments) base = arguments;
-        if ((get && !*arguments) || strlen(base) > LDAP_PLUGIN_MAX_DN ||
-            !is_under_base(base, config->base_dn)) {
-            ldap_plugin_append(request, "LDAP: provide a full DN within the configured base (matching suffix values).");
+        if ((get && !*arguments) ||
+            (*arguments && !resolve_dn(arguments, config->base_dn, resolved, sizeof(resolved)))) {
+            ldap_plugin_append(request, "LDAP: provide a DN within the configured base or a relative CN/OU/UID path.");
             return -1;
         }
+        if (*arguments) base = resolved;
         scope = get ? LDAP_SCOPE_BASE : LDAP_SCOPE_ONELEVEL;
         if (get) {
             attributes = record_attributes;
@@ -260,6 +294,13 @@ int ldap_plugin_query(const LdapPluginContext *context, LdapRequestContext *requ
             return -1;
         }
         filter = arguments;
+        if (search_base && *search_base) {
+            if (!resolve_dn(search_base, config->base_dn, resolved, sizeof(resolved))) {
+                ldap_plugin_append(request, "LDAP: provide a DN within the configured base or a relative CN/OU/UID path.");
+                return -1;
+            }
+            base = resolved;
+        }
     } else if (!strcmp(command, "rootdse")) {
         if (*arguments) goto usage;
         base = "";
@@ -281,4 +322,10 @@ int ldap_plugin_query(const LdapPluginContext *context, LdapRequestContext *requ
 usage:
     ldap_plugin_append(request, "LDAP: invalid arguments; see /ldap --help.");
     return -1;
+}
+
+int ldap_plugin_query(const LdapPluginContext *context, LdapRequestContext *request,
+                      const char *command, const char *arguments)
+{
+    return ldap_plugin_query_at(context, request, command, arguments, NULL);
 }

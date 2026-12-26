@@ -983,6 +983,23 @@ int aid_io_send_session(DaemonContext *daemon_context, AidSession *session, cons
     return result;
 }
 
+/* Serialize the final authorization check with the listener loop, which
+ * handles /disable and local /enable; never hold session mutex during send. */
+int aid_io_send_restricted(DaemonContext *dc, AidSession *session, const char *response,
+                           guint64 auth_generation)
+{
+    pthread_mutex_lock(&dc->listeners.mutex);
+    pthread_mutex_lock(&session->mutex);
+    gboolean authorized = !session->stopping &&
+        session->privilege_level == AID_PRIVILEGE_ENABLE &&
+        session->auth.generation == auth_generation;
+    pthread_mutex_unlock(&session->mutex);
+    int result = aid_io_send_session_locked(dc, session, authorized ? response :
+        "% LDAP-assisted response discarded: privilege changed.");
+    pthread_mutex_unlock(&dc->listeners.mutex);
+    return result;
+}
+
 void aid_io_close(DaemonContext *daemon_context)
 {
     if (!daemon_context) return;

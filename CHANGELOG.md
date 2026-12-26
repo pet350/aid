@@ -1,3 +1,19 @@
+## 0.5.1-plugin-dev9 (development checkpoint)
+
+- ldap.so 0.2.0: default-off ALLOW_AI_READ=Yes/No in either LDAP
+  configuration mode; separate privileged AI-only read callback with
+  bounded search, get, tree, RootDSE and schema discovery.
+- Preserve ABI 1; restricted tool catalog and dispatch require the plugin
+  policy, requested/current privilege generation and permitted transport.
+  No plaintext UDP, serial, write verbs or credential/server overrides.
+- Exclude restricted-tool turns from rolling conversation history; prevent
+  delivery after privilege revocation. Explicitly document disclosure to
+  the configured provider and the legacy AID1 transport limit.
+- Resolve relative CN/OU/UID DNs below the configured base and install a
+  private default ldap.conf without replacing an existing file.
+- Add mock Gemini/OpenAI integration coverage against TLS LDAP fixtures
+  and real encrypted UDP, along with policy, history and revocation tests.
+
 ## 0.5.1-plugin-dev8 (development checkpoint)
 
 - ldap.so 0.1.1: default-off ALLOW_ENCRYPTED_UDP=Yes/No in the private

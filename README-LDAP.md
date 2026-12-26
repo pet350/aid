@@ -134,7 +134,11 @@ The administration plugin has a separate, default-off ALLOW_ENCRYPTED_UDP
 setting in /etc/aid/plugins/ldap.conf. On an independently protected link,
 both that setting and allow_legacy_encrypted=true are needed to authenticate
 using LDAP and run manual read-only /ldap commands over encrypted UDP.
-The plugin setting never grants enable privilege or changes the authentication
+The plugin also has a separate default-off ALLOW_AI_READ setting; when
+enabled alongside global AI tools, authorized sessions may send read-only
+directory query results to the configured provider. See the
+[administration plugin documentation](plugins/ldap/README.md).
+Neither plugin setting grants enable privilege or changes the authentication
 transport policy. Plaintext UDP cannot invoke the administration plugin even
 if a session has obtained privileged mode through another authentication method.
 

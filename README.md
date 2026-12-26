@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev8 — LDAP encrypted UDP opt-in
+# AID 0.5.1-plugin-dev9 — opt-in LDAP AI reads
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -27,8 +27,11 @@ plugin config explicitly permits read-only access on an encrypted UDP listener.
 Plaintext UDP and serial are always rejected. AID1 is legacy encryption without
 message authentication or replay protection; use an independently protected
 network. USE_SYSTEM_LDAP=Yes inherits the existing lookup settings;
-No selects an independent verified-TLS directory. This version is read-only
-and manual-only; no directory writes or AI access.
+No selects an independent verified-TLS directory. ALLOW_AI_READ=Yes explicitly
+permits automatic read-only LDAP tools for authorized AID# sessions when
+ai_tools_enabled=true; default No keeps directory access manual-only.
+Directory results may be sent to the configured AI provider. Restricted-tool
+turns are not retained in daemon chat history. No directory or schema writes.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
