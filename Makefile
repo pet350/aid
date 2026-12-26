@@ -105,18 +105,19 @@ test-calculator: plugin-calculator
 # Recipes is offline by default; opt-in online discovery uses libcurl.
 .PHONY: plugin-recipes install-recipes-plugin test-recipes
 RECIPES_SRC = plugins/recipes/recipes.c plugins/recipes/recipes_library.c plugins/recipes/recipes_query.c plugins/recipes/recipes_builtin.c \
-    plugins/recipes/recipes_websearch.c plugins/recipes/recipes_http.c plugins/recipes/recipes_mealdb.c plugins/recipes/recipes_wikibooks.c
+    plugins/recipes/recipes_websearch.c plugins/recipes/recipes_http.c plugins/recipes/recipes_mealdb.c plugins/recipes/recipes_wikibooks.c \
+    plugins/recipes/recipes_state.c plugins/recipes/recipes_detail_online.c
 RECIPES_PKGS = libcurl json-c
 RECIPES_HEADERS = plugins/recipes/recipes.h include/aid_plugin.h
 plugin-recipes: plugins/recipes/recipes.so
 plugins/recipes/recipes.so: $(RECIPES_SRC) $(RECIPES_HEADERS)
-	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS))
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS)) -pthread
 install-recipes-plugin: plugin-recipes
 	install -Dm755 plugins/recipes/recipes.so $(DESTDIR)$(PLUGIN_DIR)/recipes.so
 	install -Dm644 plugins/recipes/recipes.example.json $(DESTDIR)$(PREFIX)/share/aid/recipes.example.json
 test-recipes: plugin-recipes
 	mkdir -p tests/build
-	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_RECIPES_TEST -o tests/build/recipes-test.so $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS))
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_RECIPES_TEST -o tests/build/recipes-test.so $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS)) -pthread
 	$(PYTHON) tests/test_recipes.py plugins/recipes/recipes.so $(RECIPES_DAEMON)
 	$(PYTHON) tests/test_recipes_online.py tests/build/recipes-test.so $(RECIPES_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h

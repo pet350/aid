@@ -96,12 +96,14 @@ bool recipes_online_status(RecipesContext *context)
         "Online search: %s\n"
         "Wikibooks Cookbook: %s (no key required)\n"
         "TheMealDB: %s\n"
+        "Shared bookmarks: %s\n"
         "Use /recipes online [--source wikibooks|mealdb|all] <query>.\n",
         context->library->count, settings->enabled ? "enabled" : "disabled",
         settings->enabled && settings->wikibooks_enabled ? "enabled" : "disabled",
         !settings->mealdb_key[0] ? "disabled (key not configured)" :
         !settings->enabled ? "disabled" : !strcmp(settings->mealdb_key, "1") ?
-        "enabled (development key)" : "enabled (configured key)");
+        "enabled (development key)" : "enabled (configured key)",
+        context->library->state.directory_fd >= 0 ? "enabled" : "disabled");
 }
 
 typedef struct {
@@ -114,6 +116,7 @@ typedef struct {
 int recipes_online_search(RecipesContext *context)
 {
     const RecipesOnlineSettings *settings = &context->library->online;
+    recipes_cache_clear(context);
     if (!settings->enabled) {
         context->error = "online search disabled; set AID_RECIPES_ONLINE=true and restart";
         return -1;
@@ -161,6 +164,11 @@ int recipes_online_search(RecipesContext *context)
     } else if (successful < attempted) {
         if (!recipes_append(context, "Partial results: one or more sources failed.\n"))
             return -1;
+    }
+    if (successful && context->results.count) {
+        if (!recipes_append(context, "Use /recipes show <number> or /recipes bookmark <number>.\n"))
+            return -1;
+        recipes_cache_store(context);
     }
     return successful ? 0 : -1;
 }

@@ -1,3 +1,19 @@
+## 0.5.1-plugin-dev5 (development checkpoint)
+
+- Recipes.so 0.3.0: numbered online search results and /recipes show
+  <number|UUID>; TheMealDB ingredient/direction retrieval and bounded
+  Wikibooks extract or source markup, with original links retained.
+- Add read-only recipeshow AI tool; no changes to plugin ABI or core dispatch.
+- Add opt-in persistent shared UUIDv4 bookmarks via AID_RECIPES_BOOKMARK_FILE.
+  Privileged manual bookmark/unbookmark; normal users may list and view.
+  Atomic private JSON writes, deduplication and bounded storage; no API keys
+  or complete offline recipe copies are stored.
+- Limit search result state to 64 sessions, ten results per session, 30-minute
+  expiration; no extra worker threads. Protect mutable state with a mutex
+  and keep network calls outside it.
+- Test source retrieval, session isolation, restart persistence, permission
+  enforcement, deduplication, and sequential Gemini tool calls.
+
 ## 0.5.1-plugin-dev4 (development checkpoint)
 
 - Recipes.so 0.2.0 adds opt-in online search via official TheMealDB V1

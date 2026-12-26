@@ -18,7 +18,10 @@ static const char search_help[] =
     "Use /recipe <id> [--servings N] [--metric] for the recipe.\n"
     "Alias: /recipes scale <id> <servings> [--metric].\n"
     "Use /recipes online <query> for online discovery.\n"
-    "Use /recipes sources or /recipes status to view configured sources.\n";
+    "Use /recipes sources or /recipes status to view configured sources.\n"
+    "Use /recipes show <number|UUID> to display a selected online recipe.\n"
+    "Use /recipes bookmarks [page] to list shared saved recipes.\n"
+    "Privileged: /recipes bookmark <number>; /recipes unbookmark <UUID>.\n";
 
 static const char detail_help[] =
     "Usage: /recipe <id> [--servings 1-100] [--metric]\n"
@@ -30,7 +33,7 @@ static const char online_help[] =
     "Usage: /recipes online [--source all|wikibooks|mealdb] <query>\n"
     "Alias: /recipeweb [--source all|wikibooks|mealdb] <query>\n"
     "Examples: /recipes online beef stew; /recipes online --source mealdb chicken\n"
-    "Returns source titles and links, not full recipes or scaled quantities.\n"
+    "Returns numbered source titles and links. /recipes show <number> displays the recipe.\n"
     "Use /recipes sources to see which online sources are enabled.\n";
 
 bool recipes_append(RecipesContext *context, const char *format, ...)
@@ -262,7 +265,61 @@ static int execute_online(RecipesContext *context, const char *input)
     return context->error ? fail(context, context->error) : result;
 }
 
-static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail, bool online)
+static bool command_word(const char *input, const char *word, const char **arguments)
+{
+    size_t length = strlen(word);
+    if (strncmp(input, word, length) || (input[length] && !isspace((unsigned char)input[length])))
+        return false;
+    input += length;
+    while (isspace((unsigned char)*input))
+        ++input;
+    *arguments = input;
+    return true;
+}
+
+static int execute_show(RecipesContext *context, const char *input)
+{
+    char selection[RECIPES_UUID_LEN + 1];
+    if (!*input || !strcmp(input, "--help"))
+        return recipes_append(context, "Usage: /recipes show <number|UUID> (alias /recipeshow).\n"
+            "Numbers refer to this session's last online search. Online quantities are displayed as provided.\n") ?
+            0 : fail(context, context->error);
+    bool valid = false;
+    if (*input == '{') {
+        struct json_object *document = recipes_parse_json(input, strlen(input));
+        if (document) {
+            valid = json_object_object_length(document) == 1 &&
+                copy_json_string(selection, sizeof(selection), recipes_json_field(document, "selection"), false);
+            json_object_put(document);
+        }
+    } else
+        valid = copy_argument(selection, sizeof(selection), input, strlen(input), false);
+    if (!valid || strchr(selection, ' '))
+        return fail(context, "provide a single result number or UUID; scaling online recipes is not supported");
+    return recipes_online_detail(context, selection) ? 0 :
+           fail(context, context->error ? context->error : "online lookup failed");
+}
+
+static int execute_bookmark(RecipesContext *context, const char *input, bool remove)
+{
+    char selection[RECIPES_UUID_LEN + 1];
+    if (!copy_argument(selection, sizeof(selection), input, strlen(input), false) ||
+        strchr(selection, ' '))
+        return fail(context, remove ? "usage: /recipes unbookmark <UUID>" :
+                                      "usage: /recipes bookmark <number>");
+    bool success = remove ? recipes_bookmark_remove(context, selection) :
+                            recipes_bookmark_add(context, selection);
+    return success ? 0 : fail(context, context->error ? context->error : "bookmark operation failed");
+}
+
+typedef enum {
+    RECIPES_COMMAND_SEARCH,
+    RECIPES_COMMAND_DETAIL,
+    RECIPES_COMMAND_ONLINE,
+    RECIPES_COMMAND_SHOW
+} RecipesCommandMode;
+
+static int execute_recipe(void *plugin_state, AIDPluginIO *io, RecipesCommandMode mode)
 {
     if (!io || io->struct_size < sizeof(*io) || !io->output || !io->output_capacity)
         return -1;
@@ -277,10 +334,26 @@ static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail, bool
     const char *input = io->input;
     while (isspace((unsigned char)*input))
         ++input;
-    if (online)
+    if (mode == RECIPES_COMMAND_ONLINE)
         return execute_online(&context, input);
+    if (mode == RECIPES_COMMAND_SHOW)
+        return execute_show(&context, input);
+    bool detail = mode == RECIPES_COMMAND_DETAIL;
     bool scale_alias = false;
     if (!detail) {
+        const char *arguments;
+        if (command_word(input, "show", &arguments))
+            return execute_show(&context, arguments);
+        if (command_word(input, "bookmark", &arguments))
+            return execute_bookmark(&context, arguments, false);
+        if (command_word(input, "unbookmark", &arguments))
+            return execute_bookmark(&context, arguments, true);
+        if (command_word(input, "bookmarks", &arguments)) {
+            unsigned int page = 1;
+            if (*arguments && !parse_servings(arguments, &page))
+                return fail(&context, "usage: /recipes bookmarks [page]");
+            return recipes_bookmark_list(&context, page) ? 0 : fail(&context, context.error);
+        }
         if (!strcmp(input, "status") || !strcmp(input, "sources"))
             return recipes_online_status(&context) ? 0 : fail(&context, context.error);
         if (!strncmp(input, "online", 6) &&
@@ -331,17 +404,22 @@ static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail, bool
 
 static int search(void *plugin_state, AIDPluginIO *io)
 {
-    return execute_recipe(plugin_state, io, false, false);
+    return execute_recipe(plugin_state, io, RECIPES_COMMAND_SEARCH);
 }
 
 static int detail(void *plugin_state, AIDPluginIO *io)
 {
-    return execute_recipe(plugin_state, io, true, false);
+    return execute_recipe(plugin_state, io, RECIPES_COMMAND_DETAIL);
 }
 
 static int online_search(void *plugin_state, AIDPluginIO *io)
 {
-    return execute_recipe(plugin_state, io, false, true);
+    return execute_recipe(plugin_state, io, RECIPES_COMMAND_ONLINE);
+}
+
+static int online_show(void *plugin_state, AIDPluginIO *io)
+{
+    return execute_recipe(plugin_state, io, RECIPES_COMMAND_SHOW);
 }
 
 static int initialize(void **plugin_state)
@@ -354,6 +432,11 @@ static int initialize(void **plugin_state)
         return -1;
     }
     recipes_online_initialize(library);
+    if (!recipes_state_init(library)) {
+        recipes_destroy_library(library);
+        free(library);
+        return -1;
+    }
     *plugin_state = library;
     return 0;
 }
@@ -362,6 +445,7 @@ static void shutdown(void *plugin_state)
 {
     RecipeLibrary *library = plugin_state;
     if (library) {
+        recipes_state_destroy(library);
         recipes_destroy_library(library);
         free(library);
     }
@@ -390,13 +474,22 @@ static const AIDPluginOperation operations[] = {
     },
     {
         .name = "recipeweb", .command = "/recipeweb",
-        .description = "Search online cookbook sources by dish or keywords; returns untrusted titles and links, not full recipes. /recipeweb --help",
+        .description = "Search online cookbook sources; returns numbered untrusted titles and links for the recipeshow tool. /recipeweb --help",
         .parameters_json = "{\"type\":\"object\",\"properties\":{"
             "\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160,\"description\":\"Recipe name or short search keywords\"},"
             "\"source\":{\"type\":\"string\",\"minLength\":3,\"maxLength\":9,\"description\":\"Optional: all (default), wikibooks, or mealdb\"}},"
             "\"required\":[\"query\"],\"additionalProperties\":false}",
         .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT,
         .execute = online_search
+    },
+    {
+        .name = "recipeshow", .command = "/recipeshow",
+        .description = "Retrieve a selected online recipe by number from this session, or saved UUID. Source text is untrusted. /recipeshow --help",
+        .parameters_json = "{\"type\":\"object\",\"properties\":{"
+            "\"selection\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":36,\"description\":\"Result number as a string, or exact saved UUID\"}},"
+            "\"required\":[\"selection\"],\"additionalProperties\":false}",
+        .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT,
+        .execute = online_show
     }
 };
 

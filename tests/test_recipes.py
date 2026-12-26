@@ -23,10 +23,10 @@ def direct_tests(module_path):
     module.aid_plugin_get_descriptor.restype = C.POINTER(Descriptor)
     descriptor = module.aid_plugin_get_descriptor().contents
     assert descriptor.abi_version == 1 and descriptor.name == b"recipes"
-    assert descriptor.operation_count == 3 and descriptor.initialize and descriptor.shutdown
+    assert descriptor.operation_count == 4 and descriptor.initialize and descriptor.shutdown
     operations = {operation.command.decode(): operation for operation in
                   descriptor.operations[:descriptor.operation_count]}
-    assert set(operations) == {"/recipe", "/recipes", "/recipeweb"}
+    assert set(operations) == {"/recipe", "/recipes", "/recipeweb", "/recipeshow"}
     assert all(operation.flags == 13 for operation in operations.values())
 
     def start(path=None, success=True):
@@ -192,7 +192,7 @@ class MockGemini(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert self.path.startswith("/v1beta/models/test:generateContent?key=")
             declarations = [item for group in body["tools"] for item in group["functionDeclarations"]]
-            assert {item["name"] for item in declarations} == {"recipes", "recipe", "recipeweb"}, declarations
+            assert {item["name"] for item in declarations} == {"recipes", "recipe", "recipeweb", "recipeshow"}, declarations
             if len(body["contents"]) == 1:
                 parts = [{"functionCall": {"name": "recipes", "id": "search-1",
                                          "args": {"query": "chicken rice"}},
@@ -274,7 +274,7 @@ encryption=false
                         client.connect(("127.0.0.1", udp_port))
                         for prompt, expected in [
                                 ("/help", "/recipes"),
-                                ("/plugins info recipes", "Operations: 3"),
+                                ("/plugins info recipes", "Operations: 4"),
                                 ("/recipes chicken rice", "chicken-rice-skillet:"),
                                 ("/recipeweb chili", "online search disabled"),
                                 ("/recipes sources", "Online search: disabled"),

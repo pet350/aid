@@ -1,6 +1,6 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev4 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev5 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
 [recipes setup](plugins/recipes/README.md). Existing plugin ABI remains unchanged.
@@ -373,7 +373,8 @@ provider support and UNIX/serial tests still need target-system verification.
 8. [Recipes](plugins/recipes/README.md): 0.5.1-plugin-dev3; local searchable
    library, serving-size scaling and metric units, ABI and AI dispatch mock-tested.
    Dev4 adds opt-in TheMealDB and Wikibooks search, source status and links,
-   with offline behavior preserved.
+   with offline behavior preserved. Dev5 adds numbered online selection,
+   bounded source details and opt-in persistent shared UUID bookmarks.
 9. DNS: read-only record lookups and diagnostics.
 10. LDAP: separate, authorized read-only directory queries; keep authentication
     in the core LDAP worker.

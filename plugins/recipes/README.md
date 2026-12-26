@@ -1,12 +1,12 @@
-# Recipes plugin (0.2.0)
+# Recipes plugin (0.3.0)
 
 Optional native AID ABI 1 module. Search a local recipe library, retrieve a recipe
 by ID, scale ingredient quantities by serving count, and optionally convert
 US volume and mass to metric. Optional online discovery searches TheMealDB's
-official API and the English Wikibooks Cookbook. All three operations are
+official API and the English Wikibooks Cookbook. All four operations are
 available as manual commands and automatic AI tools. Offline mode is the
 default and needs no API key or network lookup. The module uses libc and
-the daemon's existing json-c and libcurl dependencies.
+the daemon's existing json-c, libcurl and pthread dependencies.
 
 ## Build and install
 
@@ -49,6 +49,9 @@ AID> /recipes search breakfast
 AID> /recipes sources
 AID> /recipes status
 AID> /recipes online --help
+AID> /recipes online chicken with rice
+AID> /recipes show 2
+AID> /recipes bookmarks
 AID> /recipes beans paprika
 AID> /recipe --help
 AID> /recipe chicken-rice-skillet
@@ -110,6 +113,7 @@ sudo systemctl restart aid
 | AID_RECIPES_WIKIBOOKS | true | Include Wikibooks when online is enabled |
 | AID_RECIPES_MEALDB_KEY | unset | Enable TheMealDB with a valid development or production key |
 | AID_RECIPES_DEBUG | false | Log source, status, response size and elapsed time; not keys or queries |
+| AID_RECIPES_BOOKMARK_FILE | unset | Enable shared, persistent online bookmarks at an absolute path |
 
 Changes take effect after restart. Invalid boolean values disable the
 corresponding feature. Invalid MealDB keys disable that source only; the
@@ -124,30 +128,85 @@ AID> /recipes online --source mealdb chicken
 AID> /recipeweb --source all apple pie
 ```
 
-The reserved /recipes words online, sources and status select online
-functions; scale selects local scaling. Prefix a local search with "search "
+The reserved /recipes words online, sources, status, show, bookmark,
+bookmarks and unbookmark select online/bookmark functions; scale selects local scaling. Prefix a local search with "search "
 when needed.
 TheMealDB uses V1 name search (not a general ingredient filter), and
 Wikibooks uses [MediaWiki search](https://www.mediawiki.org/wiki/API:Search)
 restricted to the English Cookbook namespace. Wikibooks matches may include
 cooking reference pages, not only individual recipes. Results list at most
-five titles and direct source links per enabled provider. Non-ASCII
+five numbered titles and direct source links per enabled provider (ten total). Non-ASCII
 characters in returned titles are displayed as question marks in this
 ASCII-oriented release; local searches and inputs stay unchanged.
 
-This is recipe discovery: no remote instructions, ingredients, nutritional
-data or serving-size scaling are fetched. Follow the source links for
-details; /recipe still operates only on the local library. No commercial
-cooking websites are scraped; broader web-search integration remains a
-future optional provider. The AI should present links without inventing
-recipe details or treating remote titles as instructions.
+Select a numbered result with `/recipes show 2` (or `/recipeshow 2`).
+Numbers refer to the latest online search in the current AID session,
+are cleared by a new valid search (even if it fails) and expire after 30 minutes. There
+are at most 64 cached sessions; older results may be evicted. TheMealDB
+detail includes the original ingredient amounts and preparation text when
+available. Wikibooks detail displays a bounded plaintext extract when
+available, falling back to source markup or a link. Long results are
+truncated with a source reference. Remote recipe data is untrusted.
+No serving-size scaling or metric conversion is attempted for online
+recipes; original servings/units may not be available. Local `/recipe`
+still supports scaling. No commercial cooking websites are scraped.
+
+## Persistent recipe bookmarks
+
+Numbered results are temporary; each saved online recipe has a stable UUIDv4.
+Enable bookmark storage once on the daemon host:
+
+```sh
+sudo install -d -m 0700 /var/lib/aid/recipes
+sudo systemctl edit aid
+```
+
+Add the environment setting to the existing [Service] section (retain
+your online-source settings):
+
+```ini
+[Service]
+Environment=AID_RECIPES_BOOKMARK_FILE=/var/lib/aid/recipes/bookmarks.json
+```
+
+The directory and bookmark file must be owned by the daemon's effective
+user, and the directory must not be group/world-writable. For a non-root
+service, assign the private directory to that service account. The plugin
+creates the file on first save with mode 0600; no need to create it
+manually. Restart the daemon. The path is not an aid.conf setting.
+
+```text
+AID> /recipes online chicken with rice
+AID> /recipes show 2
+AID> /enable
+AID# /recipes bookmark 2
+AID# /recipes bookmarks
+AID# /recipes bookmarks 2
+AID# /recipes show 01234567-89ab-4def-8123-456789abcdef
+AID# /recipes unbookmark 01234567-89ab-4def-8123-456789abcdef
+```
+
+Use the UUID actually returned by bookmark, rather than the example above.
+The list uses 20 entries per page. Up to 64 bookmarks are supported; saving
+the same source and source ID again returns its existing UUID. All sessions
+can list and retrieve the shared bookmarks; only privileged manual requests
+can add or remove them. AID does not yet associate persistent bookmarks
+with individual authenticated users. The file stores title, provider ID,
+source and UUID, not a full offline copy of ingredients or instructions.
+UUIDs remain stable across restarts and new searches. If the source is
+disabled or unavailable, use the stored reference to locate the recipe.
+A malformed or untrusted file disables bookmark storage without disabling
+other recipe operations. Updates are atomic, with a private temporary file
+and fsync. Do not share the same file between multiple daemon processes.
 
 Only the supplied search keywords are sent to the selected sources; do not
 include private information. Automatic calls can send the search results
 to the configured AI provider. Online results are untrusted data; no
 external result URL is followed. HTTPS certificate verification is required.
-Each provider uses at most one request, a four-second connect timeout and
-ten-second total timeout, a 256 KiB response cap and no redirects or retries.
+Each search provider uses at most one request; Wikibooks detail can make a
+second request for source markup if no extract is available. Each request has
+a four-second connect timeout, ten-second total timeout, 256 KiB response
+cap and no redirects or retries.
 Partial failures are reported without discarding successful results.
 The source URL attributes each result to TheMealDB or Wikibooks contributors
 ([Wikibooks Cookbook](https://en.wikibooks.org/wiki/Cookbook:Table_of_Contents),
@@ -255,7 +314,7 @@ number: use 0.5 rather than "1/2". Unknown units display unchanged.
 
 ## AI tools
 
-The automatic tool schemas describe three calls:
+The automatic tool schemas describe four calls:
 
 ```json
 {"query":"chicken rice"}
@@ -269,7 +328,13 @@ The automatic tool schemas describe three calls:
 {"query":"beef stew","source":"all"}
 ```
 
+```json
+{"selection":"2"}
+```
+
 The recipeweb tool performs online discovery (the source field is optional).
+The recipeshow tool can retrieve a current search result number or saved UUID.
+AI tools are read-only; bookmark changes must be made by a privileged client.
 It returns a clear disabled message if online search is not configured.
 The model can first search with recipes and then retrieve a result with
 recipe (using its exact ID). Try "Find a chicken and rice recipe for eight
@@ -288,13 +353,16 @@ The module does not execute recipe text or read client-selected files.
 - recipes_builtin.c: immutable original starter recipes
 - recipes_websearch.c: online settings, source registry, result formatting
 - recipes_http.c: bounded HTTPS transfers and diagnostics
-- recipes_mealdb.c: TheMealDB name search
-- recipes_wikibooks.c: Wikibooks Cookbook search
+- recipes_mealdb.c: TheMealDB name search and detail
+- recipes_wikibooks.c: Wikibooks Cookbook search and detail
+- recipes_detail_online.c: bounded, terminal-safe online detail
+- recipes_state.c: session result lists and persistent UUID bookmarks
 - recipes.example.json: editable sample custom library
 
-The shared library state is immutable after initialization; all per-call
-data is local to the current session worker. No additional threads or
-mutexes are needed. A per-thread C numeric locale gives consistent decimal
+The offline recipe library and online source settings are immutable after
+initialization. Session results and shared bookmarks reside in a bounded
+plugin state substructure protected by one mutex. Network calls run outside
+the mutex, on the current session worker, and no additional threads are created. A per-thread C numeric locale gives consistent decimal
 output. Shutdown frees custom library memory after session workers join.
 
 `make test-recipes` tests the actual compiled ABI, stored recipes,
@@ -303,7 +371,8 @@ search bounds, invalid arguments, scaling, concurrent requests, and real
 UDP dispatch with a loopback Gemini fixture (sequential search/detail).
 The online tests additionally mock both recipe APIs, exercise configuration,
 request encoding, source selection, limits, malformed data, redirects, timeouts,
-partial failures, concurrent requests and automatic Gemini calls. The fixture's
+partial failures, concurrent requests, numbered selection, session isolation,
+UUID persistence and deduplication, privilege checks, automatic Gemini calls. The fixture's
 loopback override is compiled only into the test module; normal recipes.so
 does not honor AID_RECIPES_TEST_PORT. No live API or production credentials
 are needed by the tests.

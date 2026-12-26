@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev4 — online recipes development checkpoint
+# AID 0.5.1-plugin-dev5 — recipe bookmarks development checkpoint
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -12,7 +12,10 @@ library, scales ingredient quantities, and converts US cooking units to metric.
 Use /recipes or /recipe; the included starter library works without setup.
 Optional online discovery via /recipes online or /recipeweb searches
 Wikibooks Cookbook and TheMealDB using their APIs. See the plugin README
-for opt-in environment settings and development key requirements.
+for opt-in environment settings and development key requirements. Online
+results are numbered; use /recipes show <number> to view details and
+/recipes bookmark <number> in privileged mode to save a persistent UUID
+when shared bookmark storage is configured.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
