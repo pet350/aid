@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev9 — opt-in LDAP AI reads
+# AID 0.5.1-plugin-dev9-fix1 — retry safety checkpoint
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -410,6 +410,27 @@ ai_retry_delay_sec=2
 ```
 
 Retry state used by a provider call is local to the session worker. Aggregate retry statistics remain in the daemon statistics structure.
+
+Retry count is 0–100 **additional** attempts (one initial attempt even if
+retry is off). Base delay is 0–3600 seconds. These bounds apply equally to
+the configuration file, `--retries` / `--retry-delay`, `AID_RETRIES` /
+`AID_RETRY_DELAY` and privileged EXEC commands. Malformed or out-of-range
+startup values fail with a setting-specific diagnostic; malformed EXEC
+values leave the previous setting unchanged. Each supplied startup value
+must be valid, even if a later source overrides it.
+
+Each individual sleep is capped at 60 seconds. Finite nonnegative numeric
+provider retry_after values are honored within this bound; invalid hints
+fall back to the bounded exponential delay. Fractional seconds are still
+rounded down to whole seconds. The worker copies settings under the same
+mutex used by runtime updates; existing in-flight work retains its snapshot.
+
+Run `make PYTHON=python3.11 test-retry` for arithmetic and configuration/EXEC
+regressions. For a GCC/Clang sanitizer run:
+```sh
+make RETRY_TEST_SANITIZERS="-fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all" test-retry-unit
+```
+
 
 ## Encrypted I/O
 

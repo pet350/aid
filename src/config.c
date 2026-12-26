@@ -16,6 +16,7 @@
 #include "crypto.h"
 #include "logging.h"
 #include "ldap_auth.h"
+#include "ai_retry.h"
 #include <openssl/crypto.h>
 
 static char *trim(char *text)
@@ -278,8 +279,18 @@ int aid_config_load(DaemonContext *dc, const char *path)
         else if (!strcasecmp(config_key,"auto_chunk_max")) dc->chunk.max_chunk=(size_t)strtoull(config_value,NULL,10);
         else if (!strcasecmp(config_key,"auto_chunk_overlap")) dc->chunk.overlap=(size_t)strtoull(config_value,NULL,10);
         else if (!strcasecmp(config_key,"ai_retry_enabled")) dc->retry.enabled=boolean_value(config_value);
-        else if (!strcasecmp(config_key,"ai_retry_max_retries")) dc->retry.max_retries=atoi(config_value);
-        else if (!strcasecmp(config_key,"ai_retry_delay_sec")) dc->retry.delay_sec=atoi(config_value);
+        else if (!strcasecmp(config_key, "ai_retry_max_retries") ||
+                 !strcasecmp(config_key, "ai_retry_delay_sec")) {
+            gboolean is_count = !strcasecmp(config_key, "ai_retry_max_retries");
+            int maximum = is_count ? AID_RETRY_MAX_RETRIES : AID_RETRY_MAX_BASE_DELAY;
+            gint *destination = is_count ? &dc->retry.max_retries : &dc->retry.delay_sec;
+            if (aid_retry_parse_value(config_value, maximum, destination) != 0) {
+                daemon_context_error(dc, "config:%d: %s must be an integer in range 0-%d",
+                                     line_number, config_key, maximum);
+                fclose(config_file);
+                return -1;
+            }
+        }
         else AID_DEBUG(dc,"CONFIG","config:%d: unknown key '%s'",line_number,config_key);
     }
 
@@ -310,6 +321,14 @@ int aid_config_finalize(DaemonContext *dc)
     if (dc->listeners.count > dc->runtime.max_listeners) {
         daemon_context_error(dc, "configured listeners (%d) exceeds max_listeners (%d)",
                              dc->listeners.count, dc->runtime.max_listeners);
+        return -1;
+    }
+    if (dc->retry.max_retries < 0 || dc->retry.max_retries > AID_RETRY_MAX_RETRIES) {
+        daemon_context_error(dc, "ai_retry_max_retries must be between 0 and %d", AID_RETRY_MAX_RETRIES);
+        return -1;
+    }
+    if (dc->retry.delay_sec < 0 || dc->retry.delay_sec > AID_RETRY_MAX_BASE_DELAY) {
+        daemon_context_error(dc, "ai_retry_delay_sec must be between 0 and %d", AID_RETRY_MAX_BASE_DELAY);
         return -1;
     }
     if (aid_ldap_validate(dc) < 0) return -1;

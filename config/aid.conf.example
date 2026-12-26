@@ -1,4 +1,4 @@
-# AID 0.5.0 configuration
+# AID 0.4.9 LDAP development configuration
 # Precedence: config file < command line < environment (AID_*).
 # Named listeners allow several transports/endpoints in one AID process.
 
@@ -55,6 +55,8 @@ auto_chunk_overlap=1024
 
 # ---------------- RETRY ----------------
 ai_retry_enabled=true
+# Maximum additional attempts: 0-100. Base delay: 0-3600 seconds.
+# Actual wait per retry is capped at 60 seconds.
 ai_retry_max_retries=3
 ai_retry_delay_sec=2
 

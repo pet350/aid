@@ -1,3 +1,18 @@
+## 0.5.1-plugin-dev9-fix1 (retry safety checkpoint)
+
+- Address code-scanning alert #8: clamp retry count before calculating
+  total attempts; enforce 100 additional attempts at most.
+- Shared checked numeric parser for retry count and base delay in config,
+  CLI, environment and privileged EXEC. Reject malformed/out-of-range
+  values with source-specific messages; reject incomplete CLI options.
+- Avoid integer backoff overflow and invalid floating-point sleep casts;
+  accept finite nonnegative numeric provider hints, otherwise use fallback,
+  and cap each wait at 60 seconds.
+- Serialize runtime retry updates with the existing statistics mutex
+  protecting worker snapshots. Add mocked retry and real daemon configuration
+  and privileged EXEC regressions, including optional integer/float UBSan.
+- No LDAP plugin feature or ABI changes.
+
 ## 0.5.1-plugin-dev9 (development checkpoint)
 
 - ldap.so 0.2.0: default-off ALLOW_AI_READ=Yes/No in either LDAP
