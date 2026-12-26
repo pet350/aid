@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <limits.h>
 #include <json-c/json.h>
 
 int aid_retry_transient(long http_status_code, const char *response_body)
@@ -50,10 +51,16 @@ double aid_retry_delay(const char *response_body, double fallback_delay)
 char *aid_retry_execute(DaemonContext *daemon_context, AidHttpAttempt http_attempt,
                         const char *payload, void *user_data, long *status_code)
 {
-    int maximum_attempts = daemon_context->retry.enabled
-        ? (daemon_context->retry.max_retries + 1 > 1
-           ? daemon_context->retry.max_retries + 1 : 1)
-        : 1;
+    int maximum_attempts = 1;
+    if (daemon_context->retry.enabled) {
+        if (daemon_context->retry.max_retries < 0) {
+            maximum_attempts = 1;
+        } else if (daemon_context->retry.max_retries >= INT_MAX) {
+            maximum_attempts = INT_MAX;
+        } else {
+            maximum_attempts = daemon_context->retry.max_retries + 1;
+        }
+    }
     char *response_body = NULL;
     long http_status_code = 0;
 
