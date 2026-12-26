@@ -1,4 +1,4 @@
-# AID LDAP administration plugin 0.2.0, startup snapshot.
+# AID LDAP administration plugin 0.3.0, startup snapshot.
 # Install as /etc/aid/plugins/ldap.conf with mode 0600 if customization
 # is needed. No file is required for system mode.
 USE_SYSTEM_LDAP=Yes
@@ -20,4 +20,16 @@ ALLOW_AI_READ=No
 # search_scope=sub
 
 # TLS verification is mandatory, referrals and alias dereferencing are off.
-# No write operations exist in this read-only release.
+# Confirmed manual record writes are disabled by default. Local UNIX only,
+# even when encrypted UDP reads are permitted. Create a dedicated test OU
+# and delegate only the intended add/metadata-modify rights to a separate
+# account. Never use an administrative account. Full DNs, unquoted.
+ALLOW_WRITE=No
+ALLOW_AI_WRITE=No
+ALLOW_SCHEMA_WRITE=No
+REQUIRE_WRITE_CONFIRMATION=Yes
+# write_base_dn=OU=AID-Sandbox,DC=example,DC=org
+# write_bind_dn=CN=aid-writer,OU=Services,DC=example,DC=org
+# write_password=   # Or AID_LDAP_WRITE_PASSWORD in a private EnvironmentFile.
+# The latter three flags cannot enable AI/schema writes or disable confirmation
+# in this release; unsupported settings are rejected.

@@ -474,7 +474,7 @@ char *aid_plugins_manage(DaemonContext *dc, AidSession *session, const char *com
 static char *execute_reserved(DaemonContext *dc, AidPlugin *plugin,
                               const AIDPluginOperation *operation,
                               uint64_t session_id, gboolean privileged,
-                              const char *input, size_t input_length,
+                              guint64 auth_generation, const char *input, size_t input_length,
                               gboolean *success)
 {
     /* No registry, session or listener mutex held while foreign code runs. */
@@ -488,7 +488,8 @@ static char *execute_reserved(DaemonContext *dc, AidPlugin *plugin,
             .input = input,
             .input_length = input_length,
             .output = output,
-            .output_capacity = AID_PLUGIN_MAX_OUTPUT + 1
+            .output_capacity = AID_PLUGIN_MAX_OUTPUT + 1,
+            .auth_generation = auth_generation
         };
         AID_DEBUG(dc, "PLUGIN", "session=%llu executing %s/%s",
                   (unsigned long long)session_id, plugin->descriptor->name, operation->name);
@@ -572,17 +573,22 @@ static gboolean encrypted_udp_permitted(DaemonContext *dc, int listener_index,
 
 char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
                           const char *payload, gboolean privileged_at_enqueue,
-                          gboolean *success)
+                          guint64 auth_generation, gboolean *success)
 {
     *success = FALSE;
     pthread_mutex_lock(&session->mutex);
     gboolean privileged = privileged_at_enqueue &&
-                          session->privilege_level == AID_PRIVILEGE_ENABLE;
+                          session->privilege_level == AID_PRIVILEGE_ENABLE &&
+                          session->auth.generation == auth_generation;
+    gboolean stopping = session->stopping;
     uint64_t session_id = session->session_id;
     AidIoType transport_type = session->transport_type;
     int listener_index = session->listener_index;
     gboolean local_session = transport_type == AID_IO_UNIX;
     pthread_mutex_unlock(&session->mutex);
+
+    if (stopping || !atomic_load(&dc->runtime.running))
+        return strdup("% Session shutting down.");
 
     AidPlugin *plugin = NULL;
     pthread_mutex_lock(&dc->plugins.mutex);
@@ -622,7 +628,7 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
         return strdup("% Plugin requires a local UNIX socket or explicitly permitted encrypted UDP.");
     }
     return execute_reserved(dc, plugin, operation, session_id, privileged,
-                            input, input_length, success);
+                            auth_generation, input, input_length, success);
 }
 
 
@@ -723,7 +729,7 @@ char *aid_plugins_execute_ai(DaemonContext *dc, AidSession *session,
     AID_INFO(dc, "TOOL", "session=%llu invoking %s/%s",
              (unsigned long long)session_id, plugin->descriptor->name, operation->name);
     char *output = execute_reserved(dc, plugin, operation, session_id, restricted,
-                                    json_input, strlen(json_input), success);
+                                    auth_generation, json_input, strlen(json_input), success);
     /* A /disable, re-authentication or plugin disable while a read ran must
      * not deliver newly obtained data to the model. */
     if (restricted && !aid_plugins_ai_read_allowed(dc, session, operation,

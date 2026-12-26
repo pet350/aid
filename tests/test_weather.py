@@ -110,7 +110,7 @@ class PluginIO(C.Structure):
         ("privileged", C.c_uint32), ("command", C.c_char_p),
         ("input", C.c_char_p), ("input_length", C.c_size_t),
         ("output", C.POINTER(C.c_char)), ("output_capacity", C.c_size_t),
-        ("output_length", C.c_size_t),
+        ("output_length", C.c_size_t), ("auth_generation", C.c_uint64),
     ]
 
 

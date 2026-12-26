@@ -1,4 +1,4 @@
-# LDAP administration plugin 0.2.0
+# LDAP administration plugin 0.3.0
 
 AID 0.5.1-plugin-dev7 introduced a native, optional, **read-only** directory
 administration module for Samba AD / Active Directory and OpenLDAP.
@@ -8,20 +8,24 @@ call the AI provider. Dev9 adds optional, default-off AI read tools.
 The module binds on demand on the current session worker and releases the
 connection when the request ends. Dev8 adds an explicit, default-off opt-in
 for read-only administrative commands over legacy encrypted UDP.
+0.3.0 adds default-off, confirmed local record creation and metadata
+modification through a separate, manual-only `/ldap_write` operation.
 
 ## Build and install
 
 Use the OpenLDAP development package (openldap2-devel on SUSE; libldap2-dev
 or libldap-dev on Debian-based distributions) already needed for AID's
-LDAP authentication. The module links libldap, liblber and json-c
-(already a daemon dependency).
+LDAP authentication. The module links libldap, liblber, json-c, OpenSSL
+libcrypto and pthreads (already daemon dependencies).
 
     make -j$(nproc) PREFIX=/usr
     make PREFIX=/usr plugin-ldap
     make PREFIX=/usr PYTHON=python3.11 test-ldap-plugin
 
 The daemon binary must also be upgraded for the optional host configuration
-hook and transport policy flag. Existing ABI 1 plugins need no changes.
+hook, transport policy flag and optional authorization-generation IO tail.
+Existing compiled ABI 1 plugins need no changes; update daemon and LDAP
+plugin together for write support.
 Stop the daemon before replacing a loaded shared library. Use the same
 PREFIX and PLUGIN_DIR as the installed service:
 
@@ -238,7 +242,7 @@ Set ALLOW_AI_READ=No and restart to return to manual-only operation.
 fixtures, plus the real daemon for privilege/transport checks when native
 plugins are compiled in. Tests cover both config modes, verified StartTLS and
 LDAPS, CA refusal, failed binds, bounded output, schema discovery, concurrent
-worker-local calls, no write operations, and secret-free diagnostics.
+worker-local reads and secret-free diagnostics.
 Encrypted UDP tests use real AID1 packets and verify default denial, opt-in,
 plaintext rejection, listener separation, privilege, no auth-policy bypass,
 and denial of write verbs.
@@ -250,9 +254,103 @@ Dev9 adds mock-provider end-to-end tests with real LDAP TLS and encrypted UDP,
 including default denial, transport restrictions, invalid read actions,
 revocation, queued privilege and history exclusion.
 
-0.2.0 contains no record or schema write API. Later releases
-will introduce staged add/modify/delete/rename and LDIF import, then schema
-administration. A pending change must be reviewed and explicitly confirmed
-by the human in the same authorized session; automatic AI calls will never
-confirm changes. Write credentials, authorization, expiry and audit will be
-implemented and tested before write support is enabled.
+## Confirmed record administration (0.3.0)
+
+Use a **development directory or dedicated sandbox OU**, not production
+accounts. The write account is separate from the lookup/authentication
+account, and must have directory-side ACLs granting only the intended
+rights inside that OU. The plugin's DN and attribute checks are defense
+in depth, not a substitute for delegated directory permissions.
+
+In the existing owner-only `/etc/aid/plugins/ldap.conf` (both modes):
+
+    ALLOW_WRITE=Yes
+    ALLOW_AI_WRITE=No
+    ALLOW_SCHEMA_WRITE=No
+    REQUIRE_WRITE_CONFIRMATION=Yes
+    write_base_dn=OU=AID-Sandbox,DC=example,DC=org
+    write_bind_dn=CN=aid-writer,OU=Services,DC=example,DC=org
+
+Create that OU and account first using the directory's supported admin
+tools, delegate only create-child and selected property write rights,
+and supply the write account password in a protected service
+EnvironmentFile as `AID_LDAP_WRITE_PASSWORD` (or `write_password` in the
+private plugin config). Password values are never echoed. Do not grant
+Domain Admin, Schema Admin, unrestricted write or password-reset rights.
+Use unquoted, full DNs with suffix values matching the configured base.
+The write base must be a strict descendant of the read base; the
+write base itself and DNs outside it are not writable. When enabled,
+missing/invalid write configuration rejects the plugin at startup.
+Restart after changing the config. Existing configs default to no writes.
+
+The new daemon and module must both be installed. Connect on Jakku:
+
+    aid-text-client --socket /run/aid/aid.sock
+
+Or use `python3 tools/aid-ldap-console.py --socket /run/aid/aid.sock`.
+Authenticate normally with /enable. Then type:
+
+    /ldap_write status
+    /ldap_write add OU=Test,OU=AID-Sandbox,DC=example,DC=org | objectClass=organizationalUnit | ou=Test
+
+AID returns an exact DN/attribute preview and a random 32-hex-character
+token. No directory connection or mutation occurs while staging.
+Review the preview and type the returned command, replacing TOKEN
+with that token:
+
+    /ldap_write confirm TOKEN
+
+Or `/ldap_write cancel` to discard the pending change. A confirmation
+is bound to the current session and authorization generation, expires after
+120 seconds (monotonic clock), and is consumed before any network operation,
+even on an LDAP error. A new successful preview replaces the previous one for
+that session. Expired slots are cleared on subsequent staging/confirmation
+calls. Maximum 32 pending writes; no new threads. The mutex protects only
+pending state and is released before network I/O. Logout/re-authentication
+invalidates old tokens; a daemon restart discards all approvals.
+
+    /ldap_write modify OU=Test,OU=AID-Sandbox,DC=example,DC=org | description=Created by AID
+    /ldap_write confirm TOKEN
+    /ldap get OU=Test,OU=AID-Sandbox,DC=example,DC=org
+
+Modify replaces each specified attribute's **entire value set**, so review
+the operation and existing record first. This is not an atomic compare-and-
+swap against current values or a full old/new diff. The server enforces
+schema and ACLs. A write with an uncertain result is not retried; verify the
+directory before preparing another write. Do not paste secrets as metadata.
+
+Syntax is a single printable ASCII line, with vertical bars separating
+fields, no quoted/escaped delimiter or LDIF parsing. Max 4096 input bytes,
+12 fields, 512 bytes per value and a 2048-byte full DN. Add permits
+objectClass (repeat for multiple classes), cn, ou, uid, and selected
+metadata: description, displayName, givenName, sn, title, telephoneNumber,
+department, mail. Allowed object classes: top, organizationalUnit,
+organizationalRole, person, organizationalPerson, inetOrgPerson, contact
+(directory schema dependent). Modify permits only the listed metadata,
+one replacement value per attribute. Empty values, password changes,
+account control, membership, ACLs and schema modifications are not supported.
+Deleting/renaming entries and LDIF import are deferred.
+
+Writes are **never** accepted over either UDP listener, serial, or through
+AI tools. ALLOW_ENCRYPTED_UDP continues to apply to reads only. The settings
+ALLOW_AI_WRITE=Yes, ALLOW_SCHEMA_WRITE=Yes and REQUIRE_WRITE_CONFIRMATION=No
+are rejected, not silently ignored. AID1 lacks packet authentication/replay
+protection, so writes remain local UNIX-only until a stronger transport
+is available. Protect access to the local socket and privileged login.
+
+Audit events tagged [LDAP-WRITE] in daemon stderr/journal include session ID,
+operation, target DN, field count and LDAP status; never include passwords,
+tokens or attribute values. Treat the log as directory-sensitive data.
+These operational logs are not a tamper-proof security audit, nor do they
+record the directory username directly. Correlate with daemon session/auth
+logs and the LDAP server's own audit records:
+
+    journalctl -u aid --no-pager | grep '\[LDAP-WRITE\]'
+
+`make test-ldap-write` covers TLS bind separation, exact LDAP ADD/MODIFY
+requests, default-off policy, scope and attribute validation, explicit
+confirmation, cross-session/epoch denial, expiry, replay, cancellation,
+queue/output bounds, concurrent confirmation and server refusal using
+disposable fixtures. `make test-ldap-plugin` includes those tests and
+real-daemon transport/AI read regressions (local socket end-to-end where
+AF_UNIX is available). Test against a real sandbox OU before production.

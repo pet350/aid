@@ -203,7 +203,7 @@ static void *session_worker(void *argument)
                 response = aid_plugins_execute(daemon_context, session,
                                                request->payload,
                                                request->privileged_at_enqueue,
-                                               &success);
+                                               request->auth_generation, &success);
                 release_ai_worker_slot(daemon_context);
             } else {
                 response = strdup("AID is shutting down");

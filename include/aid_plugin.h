@@ -72,7 +72,12 @@ typedef struct {
     char *output;              /* Caller-owned buffer, never free or retain. */
     size_t output_capacity;     /* Includes space for NUL. */
     size_t output_length;       /* Set by plugin, excluding NUL. */
+    /* Optional ABI-1 tail (check struct_size before accessing). A new
+     * privileged epoch invalidates approvals from a previous /enable. */
+    uint64_t auth_generation;
 } AIDPluginIO;
+
+#define AID_PLUGIN_IO_V1_SIZE offsetof(AIDPluginIO, auth_generation)
 
 /* Return 0 on success, nonzero on failure. Write a short error to output if
  * possible. Callbacks can run concurrently; protect any shared plugin state.

@@ -1,4 +1,4 @@
-/* AID LDAP plugin: privileged, read-only; optional legacy UDP reads. */
+/* AID LDAP plugin: privileged reads and confirmed local record writes. */
 #include "ldap_plugin.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -25,12 +25,19 @@ int aid_plugin_initialize_with_host(void **plugin_state, const AIDPluginHost *ho
         free(context);
         return -1;
     }
+    if (pthread_mutex_init(&context->writes.mutex, NULL)) {
+        ldap_plugin_config_free(context);
+        free(context);
+        return -1;
+    }
     *plugin_state = context;
-    fprintf(stderr, "[LDAP-PLUGIN] initialized mode=%s, reads only; encrypted UDP=%s\n",
+    fprintf(stderr, "[LDAP-PLUGIN] initialized mode=%s; encrypted UDP reads=%s\n",
             context->config.use_system_ldap ? "system" : "independent",
             context->config.allow_encrypted_udp ? "enabled (legacy AID1)" : "disabled");
     fprintf(stderr, "[LDAP-PLUGIN] AI reads=%s\n",
             context->config.allow_ai_read ? "enabled (results disclosed to configured provider)" : "disabled");
+    fprintf(stderr, "[LDAP-PLUGIN] confirmed local writes=%s; AI/schema writes unavailable\n",
+            context->config.allow_write ? "enabled" : "disabled");
     if (context->config.allow_encrypted_udp)
         fprintf(stderr, "[LDAP-PLUGIN] WARNING: legacy AID1 lacks authentication/replay protection; use only an independently protected network\n");
     return 0;
@@ -91,13 +98,14 @@ static void shutdown_plugin(void *plugin_state)
 {
     LdapPluginContext *context = plugin_state;
     if (!context) return;
+    pthread_mutex_destroy(&context->writes.mutex);
     ldap_plugin_config_free(context);
     free(context);
 }
 
 static int execute(void *plugin_state, AIDPluginIO *io)
 {
-    if (!plugin_state || !io || io->struct_size < sizeof(*io) || !io->privileged ||
+    if (!plugin_state || !io || io->struct_size < AID_PLUGIN_IO_V1_SIZE || !io->privileged ||
         !io->input || !io->output || io->output_capacity < 128 ||
         io->input_length > AID_PLUGIN_MAX_INPUT ||
         io->input_length != strlen(io->input))
@@ -120,7 +128,7 @@ static int execute(void *plugin_state, AIDPluginIO *io)
     while (isspace((unsigned char)*arguments)) ++arguments;
     if (!*command || !strcmp(command, "--help") || !strcmp(command, "help")) {
         ldap_plugin_append(&request,
-            "LDAP administration (read-only; privileged)\n"
+            "LDAP administration (privileged reads)\n"
             "  /ldap status                 Configuration status (no network)\n"
             "  /ldap rootdse                Directory capabilities\n"
             "  /ldap search (LDAP-filter)   Find matching DNs under base\n"
@@ -128,7 +136,7 @@ static int execute(void *plugin_state, AIDPluginIO *io)
             "  /ldap tree [DN]              List direct children\n"
             "  /ldap schema [name]          Discover schema or look up a name\n"
             "Transport: local UNIX; encrypted UDP %s (legacy AID1).\n"
-            "AI read dispatch: %s. No write operations.\n",
+            "AI read dispatch: %s. For local record writes: /ldap_write --help.\n",
             context->config.allow_encrypted_udp ? "explicitly enabled" : "disabled",
             context->config.allow_ai_read ? "opted in; results disclosed to provider" : "disabled");
         return 0;
@@ -144,11 +152,14 @@ static int execute(void *plugin_state, AIDPluginIO *io)
         ldap_plugin_append(&request,
             "\nVerified TLS required; referrals disabled\nSearch scope: %s\n"
             "Entry limit: %d\nTimeout per operation: %d seconds\n"
-            "Read-only; connection tested on demand; AI read dispatch %s.\n",
+            "Connection tested on demand; AI read dispatch %s.\n",
             context->config.search_scope == LDAP_SCOPE_BASE ? "base" :
             context->config.search_scope == LDAP_SCOPE_ONELEVEL ? "one" : "sub",
             context->config.max_search_results, context->config.timeout_seconds,
             context->config.allow_ai_read ? "opted in (requires global tools and privilege)" : "disabled");
+        ldap_plugin_append(&request, "ALLOW_WRITE=%s\nALLOW_AI_WRITE=No\nALLOW_SCHEMA_WRITE=No\n"
+                           "REQUIRE_WRITE_CONFIRMATION=Yes\nWrites: local UNIX only.\n",
+                           context->config.allow_write ? "Yes" : "No");
         return 0;
     }
     int result = ldap_plugin_query(context, &request, command, arguments);
@@ -162,7 +173,7 @@ static int execute_ai_read(void *plugin_state, AIDPluginIO *io)
 {
     LdapPluginContext *context = plugin_state;
     if (!context || !context->config.allow_ai_read || !io ||
-        io->struct_size < sizeof(*io) || !io->privileged || !io->command ||
+        io->struct_size < AID_PLUGIN_IO_V1_SIZE || !io->privileged || !io->command ||
         strcmp(io->command, "/ldap_read") || !io->input || !io->output ||
         io->output_capacity < 128 || io->input_length > AID_PLUGIN_MAX_INPUT ||
         io->input_length != strlen(io->input)) return -1;
@@ -238,12 +249,17 @@ static const AIDPluginOperation operations[] = {{
     .flags = AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT | AID_PLUGIN_PRIVILEGED |
              AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP | AID_PLUGIN_AI_RESTRICTED_READ,
     .execute = execute_ai_read
+}, {
+    .name = "ldap_write", .command = "/ldap_write",
+    .description = "Confirmed record creation/modification; /ldap_write --help (local UNIX only)",
+    .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_ONLY,
+    .execute = ldap_plugin_write
 }};
 
 static const AIDPluginDescriptor descriptor = {
     .abi_version = AID_PLUGIN_ABI_VERSION, .struct_size = sizeof(AIDPluginDescriptor),
     .name = "ldap", .version = LDAP_PLUGIN_VERSION,
-    .description = "Read-only LDAP directory administration with verified TLS",
+    .description = "LDAP directory administration with verified TLS and confirmed local writes",
     .operations = operations, .operation_count = sizeof(operations)/sizeof(operations[0]),
     .initialize = initialize_without_host, .shutdown = shutdown_plugin
 };

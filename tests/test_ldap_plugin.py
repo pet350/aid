@@ -20,6 +20,9 @@ from test_weather import Descriptor, PluginIO
 BASE = b"DC=example,DC=org"
 ENTRY = b"CN=Alice,OU=Users," + BASE
 LOOKUP = b"CN=lookup," + BASE
+WRITER = b"CN=aid-writer," + BASE
+WRITE_BASE = b"OU=Sandbox," + BASE
+WRITES = []
 GROUP = b"CN=aid-admins,OU=Groups," + BASE
 TRANSPORT_KEY = b"fixture"
 AD_SCHEMA = b"CN=Schema,CN=Configuration," + BASE
@@ -117,7 +120,8 @@ class Directory(socketserver.BaseRequestHandler):
                     with LOCK:
                         BINDS.append((dn, password))
                     bound = ((dn == LOOKUP and password == b"fixture-password") or
-                             (dn == ENTRY and password == b"user-password"))
+                             (dn == ENTRY and password == b"user-password") or
+                             (dn == WRITER and password == b"write-fixture-password"))
                     result(sock, identifier, 0x61, 0 if bound else 49)
                 elif operation == 0x63:
                     assert bound
@@ -170,6 +174,35 @@ class Directory(socketserver.BaseRequestHandler):
                         result(sock, identifier, 0x65, 32)
                         continue
                     result(sock, identifier, 0x65)
+                elif operation in (0x68, 0x66):
+                    assert bound and dn == WRITER
+                    _, target_dn, fields = unpack(body)
+                    tag, modifications, remaining = unpack(fields)
+                    assert tag == 0x30 and not remaining
+                    changes = {}
+                    while modifications:
+                        tag, attribute_fields, modifications = unpack(modifications)
+                        assert tag == 0x30
+                        if operation == 0x66:
+                            tag, change_kind, attribute_fields = unpack(attribute_fields)
+                            assert tag == 10 and change_kind == b"\x02"
+                            tag, attribute_fields, remaining = unpack(attribute_fields)
+                            assert tag == 0x30 and not remaining
+                        tag, attribute, attribute_fields = unpack(attribute_fields)
+                        assert tag == 4
+                        tag, values, remaining = unpack(attribute_fields)
+                        assert tag == 0x31 and not remaining
+                        decoded = []
+                        while values:
+                            tag, value, values = unpack(values)
+                            assert tag == 4
+                            decoded.append(value)
+                        changes[attribute] = decoded
+                    assert target_dn.endswith(b"," + WRITE_BASE)
+                    with LOCK:
+                        WRITES.append((operation, target_dn, changes))
+                    result(sock, identifier, 0x69 if operation == 0x68 else 0x67,
+                           50 if target_dn.startswith(b"CN=Denied,") else 0)
                 elif operation == 0x6e:
                     assert bound
                     _, group_dn, fields = unpack(body)
@@ -224,11 +257,12 @@ def module_init(module, host):
     return result, state
 
 
-def invoke(descriptor, state, command, privileged=True, capacity=8193, operation=0):
+def invoke(descriptor, state, command, privileged=True, capacity=8193, operation=0, session=1, generation=1):
     raw = command.encode()
     output = C.create_string_buffer(capacity)
-    io = PluginIO(C.sizeof(PluginIO), 1, int(privileged), b"/ldap" if operation == 0 else b"/ldap_read", raw, len(raw),
-                  output, capacity, 0)
+    io = PluginIO(C.sizeof(PluginIO), session, int(privileged),
+                  (b"/ldap", b"/ldap_read", b"/ldap_write")[operation], raw, len(raw),
+                  output, capacity, 0, generation)
     code = descriptor.operations[operation].execute(state, C.byref(io))
     assert io.output_length == len(output.value) < capacity
     return code, output.value.decode("ascii")
@@ -283,7 +317,7 @@ class Aid1:
 
 
 def test_daemon(root, daemon, module_path, server, plugin_config, crypto,
-                system_mode=False, allow_udp=False, auth_legacy=False):
+                system_mode=False, allow_udp=False, auth_legacy=False, with_write=False):
     plugin_dir = root / "plugins"
     plugin_dir.mkdir(mode=0o700, exist_ok=True)
     shutil.copyfile(str(module_path), str(plugin_dir / "ldap.so"))
@@ -328,6 +362,9 @@ encryption=true
     plugin_text = "USE_SYSTEM_LDAP=Yes\n" if system_mode else independent_config(root, server)
     if allow_udp:
         plugin_text += "ALLOW_ENCRYPTED_UDP=Yes\n"
+    if with_write:
+        plugin_text += ("ALLOW_WRITE=Yes\nwrite_base_dn={}\nwrite_bind_dn={}\n"
+                        "write_password=write-fixture-password\n").format(WRITE_BASE.decode(), WRITER.decode())
     plugin_config.write_text(plugin_text)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("AID_")}
     environment["AID_LDAP_PLUGIN_CONFIG"] = str(plugin_config)
@@ -367,6 +404,8 @@ encryption=true
                 if not system_mode:
                     udp("/enable local-password", "Privileged mode enabled")
                     udp("/help", "/ldap")
+                    udp("/ldap_write status", "local UNIX socket")
+                    udp("/ldap_write add " + WRITE_BASE.decode(), "local UNIX socket")
                     before = len(QUERIES)
                     udp("/ldap search (cn=Alice)", "explicitly permitted encrypted UDP")
                     assert len(QUERIES) == before
@@ -403,6 +442,7 @@ encryption=true
                     before = len(QUERIES)
                     if allow_udp:
                         udp("/ldap status", "ALLOW_ENCRYPTED_UDP=Yes", True)
+                        udp("/ldap_write status", "local UNIX socket", True)
                         udp("/ldap search (cn=Alice)", ENTRY.decode(), True)
                         assert len(QUERIES) > before
                         before = len(QUERIES)
@@ -439,6 +479,25 @@ encryption=true
                         return response
                     request("/enable local-password", b"Privileged mode enabled")
                     request("/ldap search (cn=Alice)", ENTRY, b"Entries shown: 1")
+                    if with_write:
+                        import re
+                        target = b"OU=Test," + WRITE_BASE
+                        before = len(WRITES)
+                        response = request("/ldap_write add " + target.decode() +
+                                           " | objectClass=organizationalUnit | ou=Test",
+                                           b"NOT applied", b"Cancel: /ldap_write cancel")
+                        token = re.search(rb"confirm ([0-9a-f]{32})", response).group(1).decode()
+                        assert len(WRITES) == before
+                        request("/ldap_write confirm " + token, b"LDAP write succeeded")
+                        assert len(WRITES) == before + 1
+                        request("/ldap_write confirm " + token, b"no matching pending write")
+                        response = request("/ldap_write modify " + target.decode() + " | description=Updated",
+                                           b"NOT applied", b"Cancel: /ldap_write cancel")
+                        token = re.search(rb"confirm ([0-9a-f]{32})", response).group(1).decode()
+                        request("/disable", b"User mode")
+                        request("/enable local-password", b"Privileged mode enabled")
+                        request("/ldap_write confirm " + token, b"no matching pending write")
+                        assert len(WRITES) == before + 1
                     request("/disable", b"User mode")
                     request("/ldap status", b"Insufficient privilege")
             elif not system_mode and not allow_udp:
@@ -448,6 +507,7 @@ encryption=true
             process.wait(timeout=10)
     logs = (root / "daemon.log").read_text()
     assert "fixture-password" not in logs and "user-password" not in logs
+    assert "write-fixture-password" not in logs
     print("LDAP daemon system={} encrypted UDP opt-in={} auth legacy={}: PASS".format(
         system_mode, allow_udp, auth_legacy))
 
@@ -458,7 +518,8 @@ def main():
     module.aid_plugin_get_descriptor.restype = C.POINTER(Descriptor)
     descriptor = module.aid_plugin_get_descriptor().contents
     assert descriptor.abi_version == 1 and descriptor.operations[0].flags == 35
-    assert descriptor.operation_count == 2 and descriptor.operations[1].flags == 110
+    assert descriptor.operation_count == 3 and descriptor.operations[1].flags == 110
+    assert descriptor.operations[2].flags == 19
     module.aid_plugin_initialize_with_host.argtypes = [C.POINTER(C.c_void_p), C.POINTER(Host)]
     module.aid_plugin_initialize_with_host.restype = C.c_int
     module.aid_plugin_allow_encrypted_udp.argtypes = [C.c_void_p, C.c_char_p, C.c_char_p]
@@ -591,7 +652,7 @@ def main():
                 daemon = Path(sys.argv[2]).resolve()
                 crypto = Aid1(Path(sys.argv[3]).resolve())
                 test_daemon(root, daemon, module_path, server, plugin_config, crypto)
-                test_daemon(root, daemon, module_path, server, plugin_config, crypto, allow_udp=True)
+                test_daemon(root, daemon, module_path, server, plugin_config, crypto, allow_udp=True, with_write=True)
                 # The test target also supports a daemon built without LDAP.
                 if os.environ.get("AID_TEST_NO_SYSTEM_LDAP") != "1":
                     test_daemon(root, daemon, module_path, server, plugin_config, crypto,
@@ -602,7 +663,7 @@ def main():
                                 system_mode=True, auth_legacy=True)
             server.shutdown()
         assert not ERRORS, ERRORS
-        print("LDAP plugin system/independent, LDAPS/StartTLS, rejected CA/bind, safe output, schema discovery, bounds, concurrency, read-only and config rejection: PASS")
+        print("LDAP plugin system/independent, LDAPS/StartTLS, rejected CA/bind, safe output, schema discovery, bounds, concurrency, transport policies and config rejection: PASS")
 
 
 if __name__ == "__main__":

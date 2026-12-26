@@ -1,3 +1,19 @@
+## 0.5.1-ldap-admin-dev1 (development checkpoint)
+
+- ldap.so 0.3.0: manual local UNIX-only /ldap_write add and modify
+  (selected metadata replacement), default disabled; separate delegated
+  write bind and strictly scoped write DN subtree in either LDAP mode.
+- Bounded, mutex-protected pending operations, exact previews, random
+  one-time 120-second tokens tied to session and authorization generation,
+  cancellation and no retries after confirmation. Audit session, operation,
+  DN, field count and result without attribute values or tokens.
+- ABI 1 optional AIDPluginIO authorization-generation tail; old binaries
+  remain compatible with the new daemon. Check queued authorization epoch
+  for privileged manual plugin dispatch as well as restricted AI reads.
+- AI writes, UDP/serial writes, account-control/membership changes, deletion,
+  rename and schema writes remain unavailable; no confirmation bypass.
+- New real libldap TLS fixture tests and existing daemon read regressions.
+
 ## 0.5.1-plugin-dev9-fix1 (retry safety checkpoint)
 
 - Address code-scanning alert #8: clamp retry count before calculating

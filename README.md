@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev9-fix1 — retry safety checkpoint
+# AID 0.5.1-ldap-admin-dev1 — confirmed LDAP record administration
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -31,7 +31,10 @@ No selects an independent verified-TLS directory. ALLOW_AI_READ=Yes explicitly
 permits automatic read-only LDAP tools for authorized AID# sessions when
 ai_tools_enabled=true; default No keeps directory access manual-only.
 Directory results may be sent to the configured AI provider. Restricted-tool
-turns are not retained in daemon chat history. No directory or schema writes.
+turns are not retained in daemon chat history. The separate manual
+/ldap_write operation supports default-off, confirmed record add and metadata
+replace on local UNIX only, with a delegated write bind and restricted DN
+subtree. AI, legacy UDP and schema writes remain unavailable.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication

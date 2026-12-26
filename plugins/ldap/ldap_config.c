@@ -28,6 +28,9 @@ void ldap_plugin_config_free(LdapPluginContext *context)
     free(config->lookup_bind_dn);
     clear_password(config->lookup_password);
     free(config->ca_file);
+    free(config->write_base_dn);
+    free(config->write_bind_dn);
+    clear_password(config->write_password);
     memset(config, 0, sizeof(*config));
 }
 
@@ -73,7 +76,9 @@ static int set_option(LdapPluginConfig *config, const char *key, const char *val
 {
     static const char *keys[] = {"USE_SYSTEM_LDAP", "server_uri", "base_dn",
         "lookup_bind_dn", "lookup_password", "ca_file", "timeout_seconds",
-        "search_scope", "max_search_results", "ALLOW_ENCRYPTED_UDP", "ALLOW_AI_READ"};
+        "search_scope", "max_search_results", "ALLOW_ENCRYPTED_UDP", "ALLOW_AI_READ",
+        "ALLOW_WRITE", "write_base_dn", "write_bind_dn", "write_password",
+        "ALLOW_AI_WRITE", "ALLOW_SCHEMA_WRITE", "REQUIRE_WRITE_CONFIRMATION"};
     size_t index;
     for (index = 0; index < sizeof(keys)/sizeof(keys[0]); ++index)
         if (!strcasecmp(key, keys[index])) break;
@@ -110,6 +115,20 @@ static int set_option(LdapPluginConfig *config, const char *key, const char *val
             config->allow_ai_read = false;
         else return -1;
         return 0;
+    case 11:
+        if (!strcasecmp(value, "yes") || !strcasecmp(value, "true"))
+            config->allow_write = true;
+        else if (!strcasecmp(value, "no") || !strcasecmp(value, "false"))
+            config->allow_write = false;
+        else return -1;
+        return 0;
+    case 12: return copy_value(&config->write_base_dn, value);
+    case 13: return copy_value(&config->write_bind_dn, value);
+    case 14: return copy_value(&config->write_password, value);
+    case 15: case 16: /* Not available in this stage; fail closed. */
+        return strcasecmp(value, "no") && strcasecmp(value, "false") ? -1 : 0;
+    case 17: /* Confirmation cannot be disabled. */
+        return strcasecmp(value, "yes") && strcasecmp(value, "true") ? -1 : 0;
     default: return -1;
     }
 }
@@ -230,8 +249,23 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
         config->lookup_password = NULL;
         if (copy_value(&config->lookup_password, password)) return -1;
     }
+    const char *write_password = getenv("AID_LDAP_WRITE_PASSWORD");
+    if (write_password) {
+        clear_password(config->write_password);
+        config->write_password = NULL;
+        if (copy_value(&config->write_password, write_password)) return -1;
+    }
     if (validate(config)) {
         fprintf(stderr, "[LDAP-PLUGIN] invalid LDAP URI, DN, credentials or connection options\n");
+        return -1;
+    }
+    if (config->allow_write &&
+        (!valid_dn(config->write_base_dn) ||
+         !ldap_plugin_dn_is_descendant(config->write_base_dn, config->base_dn) ||
+         !valid_dn(config->write_bind_dn) ||
+         !strcasecmp(config->write_bind_dn, config->lookup_bind_dn) ||
+         !config->write_password || !*config->write_password)) {
+        fprintf(stderr, "[LDAP-PLUGIN] writes require a separate delegated bind and a strict descendant write_base_dn\n");
         return -1;
     }
     return 0;

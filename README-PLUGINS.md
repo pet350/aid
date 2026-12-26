@@ -1,6 +1,6 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev9-fix1 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-ldap-admin-dev1 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
 [recipes setup](plugins/recipes/README.md), [DNS setup](plugins/dns/README.md),
@@ -217,6 +217,16 @@ privileged operations remain unavailable to models. Missing or denying
 policy hooks fail closed; the SDK layouts are unchanged. Never use this flag
 for writes or any operation that can change external state.
 
+LDAP admin dev1 appends an optional `auth_generation` field to AIDPluginIO
+while retaining ABI 1 and the entire original prefix. Check struct_size
+before reading the field; use AID_PLUGIN_IO_V1_SIZE when only the original
+fields are needed. The updated daemon rejects queued privileged manual
+operations if the authorization generation has changed. Existing compiled
+plugins keep working with the updated daemon. A plugin that requires the
+new field must reject older callers lacking it; /ldap_write requires it to
+bind approval tokens to an authorization epoch. This operation uses only
+USER_CALLABLE | PRIVILEGED | LOCAL_ONLY; it is never an AI tool.
+
 The registry mutex protects enable state and active-call counters.
 The session mutex protects session state and authorization. No plugin callback
 runs under either mutex or the listener mutex. No plugin callback runs on the
@@ -426,7 +436,8 @@ provider support and UNIX/serial tests still need target-system verification.
     schema discovery, local UNIX or explicitly enabled legacy encrypted UDP.
     Dev9 adds optional privileged AI reads and relative DNs. Keep
     authentication in the core LDAP worker; no plaintext UDP or serial.
-    Staged writes, explicit confirmation and schema updates are next.
+    LDAP admin dev1 adds confirmed local add/metadata modification;
+    deletion, rename, schema updates and stronger transport remain next.
 11. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 
@@ -435,3 +446,5 @@ and probability/odds calculations. No brokerage or wagering execution is
 planned for the initial plugin expansion.
 
 Live unloading and full rolling history redesign remain outside this checkpoint.
+
+LDAP admin dev1: see [confirmed record administration](plugins/ldap/README.md#confirmed-record-administration-030) for the default-off local write operation and test instructions.
