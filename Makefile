@@ -1,8 +1,12 @@
 CC ?= gcc
 PREFIX ?= /usr/local
+SYSCONFDIR ?= /etc
 PYTHON ?= python3
-WITH_PLUGINS ?= 1
+# Optional daemon subsystems are enabled by default.
+# Override at build time: make WITH_LDAP=0 WITH_PLUGINS=0
+# These switches control compilation, not runtime enablement in aid.conf.
 WITH_LDAP ?= 1
+WITH_PLUGINS ?= 1
 PLUGIN_DIR ?= $(PREFIX)/lib/aid/plugins
 PLUGIN_CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic -std=c11 -pthread
@@ -23,11 +27,37 @@ $(error WITH_LDAP must be 0 or 1)
 endif
 SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
 OBJ = $(SRC:.c=.o)
-DEP = $(OBJ:.o=.d) src/keygen.d
+DEP = $(OBJ:.o=.d) src/keygen.d src/crypt_tool.d
+BUILD_CONFIG = .aid-build-config
 TARGET = aid
 KEYGEN = aid-keygen
 CRYPT = aid-crypt
 all: $(TARGET) $(KEYGEN) $(CRYPT)
+
+# Remember the effective options. Only change the stamp when they change,
+# so switching build variants rebuilds all dependent objects even without
+# make clean. A normal repeated build remains incremental.
+.PHONY: FORCE build-options
+FORCE:
+$(BUILD_CONFIG): FORCE
+	@set -e; \
+	printf '%s\n' 'WITH_LDAP=$(WITH_LDAP)' 'WITH_PLUGINS=$(WITH_PLUGINS)' \
+	    'PREFIX=$(PREFIX)' 'PLUGIN_DIR=$(PLUGIN_DIR)' > $@.tmp; \
+	if cmp -s $@.tmp $@; then \
+	    rm -f $@.tmp; \
+	else \
+	    mv -f $@.tmp $@; \
+	    printf 'AID build: WITH_LDAP=%s WITH_PLUGINS=%s PREFIX=%s\n' \
+	        '$(WITH_LDAP)' '$(WITH_PLUGINS)' '$(PREFIX)'; \
+	fi
+
+$(OBJ) src/keygen.o src/crypt_tool.o: $(BUILD_CONFIG)
+
+# Display the effective options for this invocation, without building.
+build-options:
+	@printf '%s\n' 'WITH_LDAP=$(WITH_LDAP)' 'WITH_PLUGINS=$(WITH_PLUGINS)' \
+	    'PREFIX=$(PREFIX)' 'PLUGIN_DIR=$(PLUGIN_DIR)'
+
 $(TARGET): $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
 $(KEYGEN): src/keygen.o src/crypto.o
@@ -38,7 +68,10 @@ $(CRYPT): src/crypt_tool.o src/crypto.o
 WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
-plugins: plugins/example/example.so plugin-weather
+plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes plugin-dns
+ifeq ($(WITH_LDAP),1)
+plugins: plugin-ldap
+endif
 plugin-weather: plugins/weather/weather.so
 plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
@@ -49,6 +82,96 @@ test-weather: plugin-weather
 	mkdir -p tests/build
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_WEATHER_TEST -o tests/build/weather-test.so $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
 	$(PYTHON) tests/test_weather.py tests/build/weather-test.so plugins/weather/weather.so $(WEATHER_DAEMON)
+.PHONY: plugin-maps install-maps-plugin test-maps
+MAPS_SRC = plugins/maps/maps.c plugins/maps/maps_http.c plugins/maps/maps_data.c
+MAPS_HEADERS = plugins/maps/maps.h include/aid_plugin.h
+MAPS_PKGS = libcurl json-c
+plugin-maps: plugins/maps/maps.so
+plugins/maps/maps.so: $(MAPS_SRC) $(MAPS_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(MAPS_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(MAPS_SRC) $(shell pkg-config --libs $(MAPS_PKGS)) -lm
+install-maps-plugin: plugin-maps
+	install -Dm755 plugins/maps/maps.so $(DESTDIR)$(PLUGIN_DIR)/maps.so
+test-maps: plugin-maps
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(MAPS_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_MAPS_TEST -o tests/build/maps-test.so $(MAPS_SRC) $(shell pkg-config --libs $(MAPS_PKGS)) -lm
+	$(PYTHON) tests/test_maps.py tests/build/maps-test.so plugins/maps/maps.so $(MAPS_DAEMON)
+# Calculator is standalone: no libcurl, LDAP or OpenSSL dependency.
+.PHONY: plugin-calculator install-calculator-plugin test-calculator
+CALCULATOR_SRC = plugins/calculator/calculator.c plugins/calculator/calculator_eval.c plugins/calculator/calculator_units.c
+CALCULATOR_HEADERS = plugins/calculator/calculator.h include/aid_plugin.h
+plugin-calculator: plugins/calculator/calculator.so
+plugins/calculator/calculator.so: $(CALCULATOR_SRC) $(CALCULATOR_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(CALCULATOR_SRC) $(shell pkg-config --libs json-c) -lm
+install-calculator-plugin: plugin-calculator
+	install -Dm755 plugins/calculator/calculator.so $(DESTDIR)$(PLUGIN_DIR)/calculator.so
+test-calculator: plugin-calculator
+	$(PYTHON) tests/test_calculator.py plugins/calculator/calculator.so $(CALCULATOR_DAEMON)
+# Recipes is offline by default; opt-in online discovery uses libcurl.
+.PHONY: plugin-recipes install-recipes-plugin test-recipes
+RECIPES_SRC = plugins/recipes/recipes.c plugins/recipes/recipes_library.c plugins/recipes/recipes_query.c plugins/recipes/recipes_builtin.c \
+    plugins/recipes/recipes_websearch.c plugins/recipes/recipes_http.c plugins/recipes/recipes_mealdb.c plugins/recipes/recipes_wikibooks.c \
+    plugins/recipes/recipes_state.c plugins/recipes/recipes_detail_online.c
+RECIPES_PKGS = libcurl json-c
+RECIPES_HEADERS = plugins/recipes/recipes.h include/aid_plugin.h
+plugin-recipes: plugins/recipes/recipes.so
+plugins/recipes/recipes.so: $(RECIPES_SRC) $(RECIPES_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS)) -pthread
+install-recipes-plugin: plugin-recipes
+	install -Dm755 plugins/recipes/recipes.so $(DESTDIR)$(PLUGIN_DIR)/recipes.so
+	install -Dm644 plugins/recipes/recipes.example.json $(DESTDIR)$(PREFIX)/share/aid/recipes.example.json
+test-recipes: plugin-recipes
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_RECIPES_TEST -o tests/build/recipes-test.so $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS)) -pthread
+	$(PYTHON) tests/test_recipes.py plugins/recipes/recipes.so $(RECIPES_DAEMON)
+	$(PYTHON) tests/test_recipes_online.py tests/build/recipes-test.so $(RECIPES_DAEMON)
+# DNS uses POSIX sockets and the existing JSON-C dependency.
+.PHONY: plugin-dns install-dns-plugin test-dns
+DNS_SRC = plugins/dns/dns.c plugins/dns/dns_packet.c plugins/dns/dns_query.c
+DNS_HEADERS = plugins/dns/dns.h include/aid_plugin.h
+plugin-dns: plugins/dns/dns.so
+plugins/dns/dns.so: $(DNS_SRC) $(DNS_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(DNS_SRC) $(shell pkg-config --libs json-c)
+install-dns-plugin: plugin-dns
+	install -Dm755 plugins/dns/dns.so $(DESTDIR)$(PLUGIN_DIR)/dns.so
+test-dns: plugin-dns
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_DNS_TEST -o tests/build/dns-test.so $(DNS_SRC) $(shell pkg-config --libs json-c)
+	$(PYTHON) tests/test_dns.py tests/build/dns-test.so plugins/dns/dns.so $(DNS_DAEMON)
+# LDAP administration is a separate module; standalone target works even
+# with WITH_LDAP=0 when OpenLDAP development libraries are installed.
+.PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin
+LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ldap_connection.c plugins/ldap/ldap_query.c
+LDAP_PLUGIN_HEADERS = plugins/ldap/ldap_plugin.h include/aid_plugin.h
+plugin-ldap: plugins/ldap/ldap.so
+plugins/ldap/ldap.so: $(LDAP_PLUGIN_SRC) $(LDAP_PLUGIN_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(LDAP_PLUGIN_SRC) -lldap -llber $(shell pkg-config --libs json-c)
+install-ldap-plugin: plugin-ldap
+	install -Dm755 plugins/ldap/ldap.so $(DESTDIR)$(PLUGIN_DIR)/ldap.so
+	install -Dm644 plugins/ldap/ldap.conf.example $(DESTDIR)$(PREFIX)/share/aid/ldap-plugin.conf.example
+	@set -e; dir="$(DESTDIR)$(SYSCONFDIR)/aid/plugins"; \
+	if test ! -d "$$dir"; then install -d -m 700 "$$dir"; fi; \
+	if test ! -e "$$dir/ldap.conf" && test ! -L "$$dir/ldap.conf"; then \
+	    (umask 077; set -C; cat plugins/ldap/ldap.conf.example > "$$dir/ldap.conf"); \
+	fi
+test-ldap-plugin: plugin-ldap
+	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_plugin.py plugins/ldap/ldap.so $(LDAP_PLUGIN_DAEMON) $(LDAP_PLUGIN_CRYPTO)
+ifeq ($(WITH_PLUGINS),1)
+LDAP_PLUGIN_DAEMON = ./$(TARGET)
+LDAP_PLUGIN_CRYPTO = tests/build/ldap-plugin-crypto.so
+test-ldap-plugin: test-ldap-ai
+.PHONY: test-ldap-ai
+test-ldap-ai: plugin-ldap $(TARGET) $(KEYGEN) $(LDAP_PLUGIN_CRYPTO) tests/build/ldap-ai-fixture.so
+	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_ai.py ./$(TARGET) plugins/ldap/ldap.so $(LDAP_PLUGIN_CRYPTO) tests/build/ldap-ai-fixture.so
+tests/build/ldap-ai-fixture.so: tests/ldap_ai_fixture.c include/aid_plugin.h
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
+$(LDAP_PLUGIN_CRYPTO): src/crypto.c src/crypto.h
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) -Isrc -fPIC -shared -o $@ src/crypto.c -lcrypto
+endif
+ifeq ($(WITH_LDAP),1)
+test: test-ldap-plugin
+endif
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 install-example-plugin: plugins/example/example.so
@@ -61,6 +184,14 @@ test-chunk: src/auto_chunk.o
 
 ifeq ($(WITH_PLUGINS),1)
 WEATHER_DAEMON = ./$(TARGET)
+MAPS_DAEMON = ./$(TARGET)
+CALCULATOR_DAEMON = ./$(TARGET)
+RECIPES_DAEMON = ./$(TARGET)
+DNS_DAEMON = ./$(TARGET)
+test-dns: $(TARGET)
+test-recipes: $(TARGET)
+test-calculator: $(TARGET)
+test-maps: $(TARGET)
 test-weather: $(TARGET)
 test-plugins: $(TARGET) $(KEYGEN) plugins/example/example.so
 	mkdir -p tests/build
@@ -75,7 +206,7 @@ test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
 	$(PYTHON) tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
 	$(PYTHON) tests/test_openai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
-test: test-plugins test-weather test-ai-tools
+test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes test-dns
 endif
 
 test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
@@ -88,8 +219,9 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 
 clean:
 	rm -rf tests/build
-	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so
-	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o src/crypt_tool.d $(TARGET) $(KEYGEN) $(CRYPT)
+	rm -f $(BUILD_CONFIG) $(BUILD_CONFIG).tmp
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so plugins/dns/dns.so plugins/ldap/ldap.so
+	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid
 	install -Dm755 $(KEYGEN) $(DESTDIR)$(PREFIX)/bin/aid-keygen

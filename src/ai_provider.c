@@ -99,11 +99,13 @@ char *provider_request_once(DaemonContext *daemon_context, const char *prompt) {
 }
 
 static char *provider_request_for_session(DaemonContext *dc, AidSession *session,
-                                          const char *prompt)
+                                          const char *prompt, gboolean privileged_at_enqueue,
+                                          guint64 auth_generation, gboolean *restricted_turn)
 {
     if (session) {
         AidToolContext tools;
-        aid_tools_init(&tools, session);
+        aid_tools_init(&tools, session, privileged_at_enqueue, auth_generation);
+        *restricted_turn = tools.restricted_turn;
         if (tools.count) {
             char *response = !strcasecmp(dc->provider.provider, "gemini")
                 ? aid_gemini_tools_send(dc, &tools, prompt)
@@ -117,7 +119,9 @@ static char *provider_request_for_session(DaemonContext *dc, AidSession *session
 }
 
 char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
-                        const char *prompt) {
+                        const char *prompt, gboolean privileged_at_enqueue,
+                        guint64 auth_generation, gboolean *restricted_turn) {
+    *restricted_turn = FALSE;
     if (!prompt) {
         return NULL;
     }
@@ -129,7 +133,8 @@ char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
     }
 
     if (chunks->len == 1) {
-        char *response_text = provider_request_for_session(daemon_context, session, chunks->items[0]);
+        char *response_text = provider_request_for_session(daemon_context, session, chunks->items[0],
+                                                          privileged_at_enqueue, auth_generation, restricted_turn);
         aid_auto_chunks_free(chunks);
         return response_text;
     }
@@ -176,7 +181,8 @@ char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
                                  chunk_index + 1, chunk_response);
         free(chunk_response);
     }
-    char *final_response = provider_request_for_session(daemon_context, session, combined_analysis);
+    char *final_response = provider_request_for_session(daemon_context, session, combined_analysis,
+                                                       privileged_at_enqueue, auth_generation, restricted_turn);
     free(combined_analysis);
     aid_auto_chunks_free(chunks);
     return final_response;

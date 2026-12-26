@@ -203,10 +203,13 @@ static gboolean valid_arguments(const AidToolEntry *entry, struct json_object *a
     return TRUE;
 }
 
-void aid_tools_init(AidToolContext *tools, AidSession *session)
+void aid_tools_init(AidToolContext *tools, AidSession *session,
+                    gboolean privileged_at_enqueue, guint64 auth_generation)
 {
     memset(tools, 0, sizeof(*tools));
     tools->session = session;
+    tools->privileged_at_enqueue = privileged_at_enqueue;
+    tools->auth_generation = auth_generation;
     if (!session || !session->owner_context)
         return;
     DaemonContext *dc = session->owner_context;
@@ -222,7 +225,8 @@ void aid_tools_init(AidToolContext *tools, AidSession *session)
                 const AIDPluginOperation *operation = &plugin->descriptor->operations[operation_index];
                 const char *name = operation->command + 1;
                 if ((operation->flags & required_flags) != required_flags ||
-                    (operation->flags & AID_PLUGIN_PRIVILEGED) ||
+                    ((operation->flags & AID_PLUGIN_PRIVILEGED) &&
+                     !(operation->flags & AID_PLUGIN_AI_RESTRICTED_READ)) ||
                     !((*name >= 'a' && *name <= 'z') || *name == '_'))
                     continue;
                 tools->entries[tools->count++].operation = operation;
@@ -236,6 +240,10 @@ void aid_tools_init(AidToolContext *tools, AidSession *session)
     size_t accepted = 0;
     for (size_t index = 0; index < tools->count; ++index) {
         const AIDPluginOperation *operation = tools->entries[index].operation;
+        gboolean restricted = (operation->flags & AID_PLUGIN_AI_RESTRICTED_READ) != 0;
+        if (restricted && !aid_plugins_ai_read_allowed(dc, session, operation,
+                                                       privileged_at_enqueue, auth_generation))
+            continue;
         struct json_object *schema = aid_tools_parse_json(operation->parameters_json, 4096);
         if (!schema || !valid_schema(schema)) {
             if (schema)
@@ -244,6 +252,7 @@ void aid_tools_init(AidToolContext *tools, AidSession *session)
             continue;
         }
         tools->entries[accepted++] = (AidToolEntry){ operation, schema };
+        if (restricted) tools->restricted_turn = TRUE;
     }
     tools->count = accepted;
 }
@@ -274,7 +283,8 @@ char *aid_tools_call(AidToolContext *tools, const char *name,
         if (!json_input || strlen(json_input) > AID_PLUGIN_MAX_INPUT)
             return strdup("% AI tool input exceeds maximum size.");
         return aid_plugins_execute_ai(tools->session->owner_context, tools->session,
-                                      entry->operation, json_input, success);
+                                      entry->operation, json_input, tools->privileged_at_enqueue,
+                                      tools->auth_generation, success);
     }
     return strdup("% AI tool is unavailable or unauthorized.");
 }

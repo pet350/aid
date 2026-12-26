@@ -1,4 +1,4 @@
-# AID Text Client 0.1.3
+# AID Text Client 0.1.4
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -144,6 +144,8 @@ Inside the client, change any role without restarting or sending a server
 command:
 
     /colors
+    /color
+    /colors --help
     /colors list
     /colors input bright-green
     /colors output cyan
@@ -167,11 +169,13 @@ The client owns the AID> / AID# prompt. It strips standalone trailing
 prompt markers from slash-command replies, not from ordinary AI chat.
 
 - /quit, /exit: exit the client.
-- /colors: local color settings.
+- /color, /colors: local color settings (both spellings accept the same arguments).
 - /enable: server-driven authentication.
 - /auth cancel: cancel an outstanding authentication exchange.
-- /help, /status, /sessions, /plugins, /weather and other daemon commands:
-  forwarded unchanged to AID.
+- /help: fetches the daemon command reference and appends a separate local
+  text-client command section, including color settings and exit commands.
+- /status, /sessions, /plugins, /weather and other daemon commands: forwarded
+  unchanged to AID.
 
 ## Source organization
 

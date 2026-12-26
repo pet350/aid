@@ -1,4 +1,38 @@
-# AID 0.5.0 — LDAP and native tools
+# AID 0.5.1-plugin-dev9 — opt-in LDAP AI reads
+
+The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
+[maps module](plugins/maps/README.md) provides driving, walking and cycling
+route estimates, available as /maps and automatic AI tool calls. See the
+plugin README for the dedicated free HeiGIT API key and setup. The optional
+[calculator module](plugins/calculator/README.md) adds offline scientific
+expressions and unit conversions through /calc and /convert, or automatic
+AI tool calls. No additional API key is needed. The optional
+[recipes module](plugins/recipes/README.md) searches a local, editable recipe
+library, scales ingredient quantities, and converts US cooking units to metric.
+Use /recipes or /recipe; the included starter library works without setup.
+Optional online discovery via /recipes online or /recipeweb searches
+Wikibooks Cookbook and TheMealDB using their APIs. See the plugin README
+for opt-in environment settings and development key requirements. Online
+results are numbered; use /recipes show <number> to view details and
+/recipes bookmark <number> in privileged mode to save a persistent UUID
+when shared bookmark storage is configured. The optional [DNS module](plugins/dns/README.md)
+adds read-only A, AAAA, PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA records
+using /dns or automatic AI tools and the daemon host's configured resolver.
+It requires no API key or extra runtime library; use trusted clients and
+consider internal DNS disclosure before enabling automatic tools.
+The optional [LDAP administration module](plugins/ldap/README.md) adds
+privileged directory search, record viewing, tree, RootDSE and schema discovery.
+Local UNIX is supported by default; ALLOW_ENCRYPTED_UDP=Yes in the private
+plugin config explicitly permits read-only access on an encrypted UDP listener.
+Plaintext UDP and serial are always rejected. AID1 is legacy encryption without
+message authentication or replay protection; use an independently protected
+network. USE_SYSTEM_LDAP=Yes inherits the existing lookup settings;
+No selects an independent verified-TLS directory. ALLOW_AI_READ=Yes explicitly
+permits automatic read-only LDAP tools for authorized AID# sessions when
+ai_tools_enabled=true; default No keeps directory access manual-only.
+Directory results may be sent to the configured AI provider. Restricted-tool
+turns are not retained in daemon chat history. No directory or schema writes.
+
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
 worker, setup, prompt-aware local test console and validation instructions.
@@ -8,9 +42,10 @@ worker, setup, prompt-aware local test console and validation instructions.
 The standalone C [AID text client](clients/aid-text-client/README.md) is
 maintained here in `clients/aid-text-client/` with its own version, source,
 Makefile and tests. Its build is independent of the daemon and uses OpenSSL
-without GTK or GLib. Version 0.1.3 supports configurable terminal colors,
+without GTK or GLib. Version 0.1.4 supports configurable terminal colors,
 prompt-aware LDAP and local-password authentication, AID1 UDP and local UNIX
-sockets.
+sockets. Interactive /help appends the local client command reference,
+including /color and /colors, to the daemon response.
 
 From the repository root:
 
@@ -27,7 +62,7 @@ credential-transport opt-in. The daemon's default build/install is unchanged.
 
 # Plugin development checkpoint
 
-See [README-PLUGINS.md](README-PLUGINS.md) for the 0.4.9-plugin-dev4
+See [README-PLUGINS.md](README-PLUGINS.md) for the current
 plugin ABI, setup, tests and release status. The original documentation
 below describes the inherited daemon features.
 
@@ -512,6 +547,18 @@ The project retains the small `gboolean` compatibility layer used by 0.2, so GLi
 ```sh
 make
 ```
+
+Both LDAP authentication and native plugin support are compiled in by
+default (`WITH_LDAP=1 WITH_PLUGINS=1`). For an embedded/minimal build:
+
+```sh
+make WITH_LDAP=0 WITH_PLUGINS=0
+```
+
+Either option can be disabled independently. Changing these options, PREFIX
+or PLUGIN_DIR automatically rebuilds the affected binaries. Use the same
+options for build, test and install; runtime features still need to be
+enabled in aid.conf. Run `make build-options` to see the selected options.
 
 Run the automated tests:
 

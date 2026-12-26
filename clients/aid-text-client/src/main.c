@@ -34,6 +34,22 @@ static void install_signal_handlers(void)
     signal(SIGPIPE, SIG_IGN);
 }
 
+static const char client_help[] =
+    "\nLOCAL TEXT CLIENT COMMANDS\n"
+    "--------------------------\n"
+    "  /color, /colors       Show current color settings\n"
+    "  /colors list          List named colors and RGB syntax\n"
+    "  /colors prompt COLOR  Set prompt color\n"
+    "  /colors input COLOR   Set typed text color\n"
+    "  /colors output COLOR  Set response color\n"
+    "  /colors error COLOR   Set error color\n"
+    "  /colors mode <auto|always|never>\n"
+    "                        Set color mode\n"
+    "  /colors --help        Show color command usage\n"
+    "  /quit, /exit           Exit the text client\n"
+    "  Color values: named colors or #RRGGBB; /color is an alias for /colors.\n"
+    "  Local changes apply to the current client session only.";
+
 static void print_usage(const char *program_name)
 {
     printf("AID text client %s\n\nUsage: %s [options]\n", AID_TEXT_CLIENT_VERSION, program_name);
@@ -54,7 +70,8 @@ static void print_usage(const char *program_name)
     puts("      --list-colors     List named colors and RGB syntax");
     puts("  -v, --version         Show version");
     puts("      --help            Show this help");
-    puts("\nInteractive: /enable, /disable, /colors, /colors list, /help, /quit");
+    puts(client_help);
+    puts("\nInteractive server commands: /help, /enable, /disable");
     puts("LDAP usernames/passwords are prompted automatically after /enable.");
 }
 
@@ -176,7 +193,7 @@ static void banner(AppContext *app)
         printf("Server: %s:%s\nTransport: UDP %s\n",
                app->connection.host, app->connection.port,
                app->connection.encrypted ? "encrypted (AID1)" : "plaintext");
-    puts("Type /help for AID commands, /colors for colors, /quit to exit.\n");
+    puts("Type /help for server and local commands, /colors for colors, /quit to exit.\n");
     if (app->connection.allow_legacy_ldap)
         aid_color_error(app, "Legacy AID1 authentication enabled: use only on an independently protected trusted network.");
 }
@@ -231,6 +248,8 @@ int main(int argc, char **argv)
                 else {
                     aid_display_response(&app, response, *command == '/');
                     free(response);
+                    if (!strcmp(command, "/help"))
+                        aid_display_response(&app, client_help, false);
                 }
             }
         }

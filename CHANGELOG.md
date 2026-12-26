@@ -1,3 +1,134 @@
+## 0.5.1-plugin-dev9 (development checkpoint)
+
+- ldap.so 0.2.0: default-off ALLOW_AI_READ=Yes/No in either LDAP
+  configuration mode; separate privileged AI-only read callback with
+  bounded search, get, tree, RootDSE and schema discovery.
+- Preserve ABI 1; restricted tool catalog and dispatch require the plugin
+  policy, requested/current privilege generation and permitted transport.
+  No plaintext UDP, serial, write verbs or credential/server overrides.
+- Exclude restricted-tool turns from rolling conversation history; prevent
+  delivery after privilege revocation. Explicitly document disclosure to
+  the configured provider and the legacy AID1 transport limit.
+- Resolve relative CN/OU/UID DNs below the configured base and install a
+  private default ldap.conf without replacing an existing file.
+- Add mock Gemini/OpenAI integration coverage against TLS LDAP fixtures
+  and real encrypted UDP, along with policy, history and revocation tests.
+
+## 0.5.1-plugin-dev8 (development checkpoint)
+
+- ldap.so 0.1.1: default-off ALLOW_ENCRYPTED_UDP=Yes/No in the private
+  plugin configuration, usable in system and independent modes.
+- Permit manual privileged read-only LDAP operations on encrypted UDP
+  listeners only when opted in; reject plaintext UDP and serial regardless
+  of privilege. Preserve local UNIX access and the separate LDAP
+  authentication policy. AID1 is legacy CBC without integrity or replay
+  protection; warn when enabled. No write operations or AI dispatcher access.
+- Preserve ABI 1 layouts: add an opt-in transport flag and optional pure
+  policy hook; missing or denying hooks fail closed. Release the listener,
+  session and registry mutexes before invoking plugin code.
+- Test real encrypted UDP packets, plaintext denial, listener isolation,
+  privilege, independent/system configuration, and authentication policy.
+
+## 0.5.1-plugin-dev7 (development checkpoint)
+
+- Add optional ldap.so 0.1.0: privileged local UNIX directory searches,
+  selected attributes, one-level tree, RootDSE and AD/OpenLDAP schema discovery.
+- USE_SYSTEM_LDAP=Yes inherits the enabled daemon LDAP lookup configuration;
+  No uses an owner-only plugin config and independent read-only bind.
+  Verified TLS, no referrals/alias dereference, bounded entry/output limits,
+  worker-local connections; no AI dispatch or record/schema write APIs.
+- Preserve ABI 1 descriptor/IO layouts with an optional host-init symbol
+  and local-only manual privileged operation flag. Existing modules need
+  no rebuild. Add independent build/install/test targets and TLS fixtures.
+- Future checkpoints add staged record and schema writes with explicit,
+  session-bound human confirmation, separate write authorization and auditing.
+
+## 0.5.1-plugin-dev6 (development checkpoint)
+
+- Text client 0.1.4: append local color and exit command reference to /help
+  in both EXEC modes; /color aliases /colors, with local color help.
+
+- Add optional dns.so 0.1.0: /dns and automatic AI lookups for A, AAAA,
+  PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA, with TTLs and DNS status.
+- Read the daemon host's configured nameservers or an administrator-defined
+  AID_DNS_SERVER numeric override. No arbitrary client-selected resolvers,
+  zone transfers, updates, shell commands or new runtime dependencies.
+- Use bounded connected UDP plus TCP fallback, transaction/question
+  matching, a shared six-second deadline, terminal-safe record decoding
+  and worker-local context; no additional threads or global DNS state.
+- Add plugin-dns, install-dns-plugin and test-dns targets, including
+  loopback UDP/TCP, malformed replies, reverse DNS, concurrency, timeout
+  and real daemon manual/automatic dispatch tests. Preserve ABI 1.
+
+## 0.5.1-plugin-dev5 (development checkpoint)
+
+- Recipes.so 0.3.0: numbered online search results and /recipes show
+  <number|UUID>; TheMealDB ingredient/direction retrieval and bounded
+  Wikibooks extract or source markup, with original links retained.
+- Add read-only recipeshow AI tool; no changes to plugin ABI or core dispatch.
+- Add opt-in persistent shared UUIDv4 bookmarks via AID_RECIPES_BOOKMARK_FILE.
+  Privileged manual bookmark/unbookmark; normal users may list and view.
+  Atomic private JSON writes, deduplication and bounded storage; no API keys
+  or complete offline recipe copies are stored.
+- Limit search result state to 64 sessions, ten results per session, 30-minute
+  expiration; no extra worker threads. Protect mutable state with a mutex
+  and keep network calls outside it.
+- Test source retrieval, session isolation, restart persistence, permission
+  enforcement, deduplication, and sequential Gemini tool calls.
+
+## 0.5.1-plugin-dev4 (development checkpoint)
+
+- Recipes.so 0.2.0 adds opt-in online search via official TheMealDB V1
+  and Wikibooks Cookbook APIs; /recipes online and /recipeweb search by
+  keywords or dish name, and /recipes sources shows source status.
+- Return source titles and links, with at most five results per provider.
+  Preserve the offline library, existing serving/metric conversion and ABI 1.
+- Source settings are startup snapshots. HTTPS-only fixed endpoints, bounded
+  transfers, no redirects or retries, and partial failure reporting run on
+  existing session workers; diagnostics omit API keys and query text.
+- Add deterministic loopback API and Gemini tool-dispatch tests. Broader
+  web search and full remote recipe retrieval remain future work.
+
+## 0.5.1-plugin-dev3 (development checkpoint)
+
+- Add optional recipes.so 0.1.0: /recipes search and /recipe detail,
+  both available as direct commands and automatic AI tools.
+- Provide eight original offline recipes with serving-size scaling and
+  approximate US-to-metric volume/mass conversions.
+- Support administrator-selected, bounded, immutable JSON library via
+  AID_RECIPES_FILE; validate schema, file ownership/permissions and unique IDs.
+- Add dedicated build/install/test targets and editable example JSON.
+  No additional native dependencies, extra worker or plugin ABI change.
+
+## 0.5.1-plugin-dev2 (development checkpoint)
+
+- Keep LDAP and native plugins enabled by default at build time, with
+  independent WITH_LDAP=0 / WITH_PLUGINS=0 overrides. Track these options,
+  PREFIX and PLUGIN_DIR so switching variants automatically rebuilds;
+  add make build-options to display the effective settings.
+
+- Add optional calculator.so 0.1.0: /calc and /convert, available to both
+  user commands and automatic AI tools.
+- Local scientific expressions, real-valued long double arithmetic, powers,
+  trigonometry, logarithms, factorial, combinatorics and unit conversions.
+- Bound input size, recursion, iteration work and response size; validate
+  domains, syntax and unit dimensions; use request-local state and locale.
+- No network/API key, shell, extra worker or ABI change. Add build, install
+  and regression test targets; retain maps, weather and LDAP support.
+
+## 0.5.1-plugin-dev1 (development checkpoint)
+
+- Add optional maps.so 0.1.0, with native /maps and automatic AI tool dispatch.
+- Use current HeiGIT Photon geocoding and OpenRouteService routing endpoints;
+  support driving, walking and cycling, coordinates and public place names.
+- Return resolved locations, distance, duration and bounded direction overview;
+  report ambiguous matches, missing configuration, upstream errors and limits.
+- Separate HTTP, request parsing and route-data modules; use immutable settings
+  and request-local data on the existing session worker.
+- Add dedicated build/install/test targets and provider key setup documentation.
+- Preserve existing ABI and daemon behavior; mock-test route calls end-to-end.
+- Derive listener test version expectations from VERSION instead of 0.4.9.
+
 ## 0.5.0 — LDAP and pluggable tools milestone
 
 - Promote the verified Samba AD LDAP authentication checkpoint to 0.5.0.

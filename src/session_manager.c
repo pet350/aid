@@ -196,6 +196,7 @@ static void *session_worker(void *argument)
 
         char *response = NULL;
         char *provider_prompt = NULL;
+        gboolean restricted_turn = FALSE;
         if (request->plugin_request) {
             gboolean success = FALSE;
             if (acquire_ai_worker_slot(daemon_context)) {
@@ -238,7 +239,9 @@ static void *session_worker(void *argument)
 
             guint64 retries_before = worker_context.retry.total_retries;
             if (acquire_ai_worker_slot(daemon_context)) {
-                response = aid_provider_send(&worker_context, session, provider_prompt);
+                response = aid_provider_send(&worker_context, session, provider_prompt,
+                                             request->privileged_at_enqueue,
+                                             request->auth_generation, &restricted_turn);
                 release_ai_worker_slot(daemon_context);
             } else {
                 worker_context.error.last_error = strdup("AID is shutting down");
@@ -267,7 +270,7 @@ static void *session_worker(void *argument)
                 daemon_context->stats.failed_requests++;
                 pthread_mutex_unlock(&daemon_context->stats.mutex);
             } else {
-                append_conversation(session,
+                if (!restricted_turn) append_conversation(session,
                                     request->payload,
                                     response,
                                     daemon_context->runtime.session_history_max);
@@ -292,7 +295,10 @@ static void *session_worker(void *argument)
         free(provider_prompt);
 
         if (response) {
-            if (aid_io_send_session(daemon_context, session, response) == 0) {
+            int send_result = restricted_turn
+                ? aid_io_send_restricted(daemon_context, session, response, request->auth_generation)
+                : aid_io_send_session(daemon_context, session, response);
+            if (send_result == 0) {
                 pthread_mutex_lock(&daemon_context->stats.mutex);
                 daemon_context->stats.bytes_sent += strlen(response);
                 pthread_mutex_unlock(&daemon_context->stats.mutex);
@@ -502,6 +508,7 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
     }
 
     request->privileged_at_enqueue = session->privilege_level == AID_PRIVILEGE_ENABLE;
+    request->auth_generation = session->auth.generation;
     request->request_id = ++session->next_request_id;
     if (session->request_tail) session->request_tail->next = request;
     else session->request_head = request;

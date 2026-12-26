@@ -1,9 +1,13 @@
-# AID LDAP authentication — 0.5.0
+# AID LDAP authentication — 0.4.9-ldap-dev2
 
-AID 0.5.0 includes one independently scheduled LDAP worker.
+This development checkpoint adds one independently scheduled LDAP worker.
 It is idle until requested and never performs directory network operations in
 the listener loop or an AI worker. LDAP authentication is disabled at runtime
-unless configured. Live Samba AD authentication has been verified by the maintainer.
+unless configured. A fully validated integration will become 0.5.0.
+
+The separate [ldap.so administration plugin](plugins/ldap/README.md) can
+inherit this lookup configuration or use an independent directory. It does
+not share the authentication worker or perform writes in version 0.1.1.
 
 ## Build
 
@@ -16,10 +20,18 @@ package libldap2-dev or libldap-dev. Linker requirements: libldap and liblber.
     make PREFIX=/usr PYTHON=python3.11 test-ldap
     make PREFIX=/usr install
 
+LDAP is compiled in by default, independently of native plugin support.
 For a small OpenWrt or embedded build without LDAP:
 
-    make clean
     make WITH_LDAP=0 PREFIX=/usr
+    make WITH_LDAP=0 PREFIX=/usr install
+
+For a build without either optional subsystem:
+
+    make WITH_LDAP=0 WITH_PLUGINS=0 PREFIX=/usr
+
+The Makefile tracks both switches and automatically rebuilds on changes.
+Use the same build-time switches for installation and tests.
 
 No LDAP libraries are needed in that build; enabling LDAP in its config is
 a startup error, not a local-password fallback.
@@ -105,7 +117,7 @@ history, or passed on the command line. Use /disable or /quit to leave.
 This small console uses the default newline stream terminators; it is
 intended for administrative testing, not general AI chat.
 
-The native [aid-text-client 0.1.3](clients/aid-text-client/README.md) now
+The native [aid-text-client 0.1.3 or later](clients/aid-text-client/README.md) now
 supports prompt-aware authentication and can also connect to the local
 UNIX socket. Build and run from the repository root:
 
@@ -117,6 +129,18 @@ not disable LDAP or ordinary encrypted UDP chat. Only for an independently
 protected test link, enable it on the daemon and use the client's explicit
 --allow-legacy-ldap on encrypted UDP. It does not turn AID1 into authenticated
 encryption.
+
+The administration plugin has a separate, default-off ALLOW_ENCRYPTED_UDP
+setting in /etc/aid/plugins/ldap.conf. On an independently protected link,
+both that setting and allow_legacy_encrypted=true are needed to authenticate
+using LDAP and run manual read-only /ldap commands over encrypted UDP.
+The plugin also has a separate default-off ALLOW_AI_READ setting; when
+enabled alongside global AI tools, authorized sessions may send read-only
+directory query results to the configured provider. See the
+[administration plugin documentation](plugins/ldap/README.md).
+Neither plugin setting grants enable privilege or changes the authentication
+transport policy. Plaintext UDP cannot invoke the administration plugin even
+if a session has obtained privileged mode through another authentication method.
 
 Client wire protocol (same connection/session throughout):
 

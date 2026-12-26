@@ -162,6 +162,7 @@ typedef struct AidRequest {
     gboolean plugin_request;
     gboolean privileged_at_enqueue;
     struct AidRequest *next;
+    guint64 auth_generation; /* Authorization snapshot at enqueue. */
 } AidRequest;
 
 typedef struct DaemonContext DaemonContext;

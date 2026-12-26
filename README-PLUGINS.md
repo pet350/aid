@@ -1,7 +1,11 @@
-# AID 0.4.9-plugin-dev4
+# AID native plugins (ABI 1)
 
-Development checkpoint derived from the 0.4.9 runtime-logging source archive.
-The official 0.5.0 release remains reserved for completed LDAP authentication.
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev9 continues the
+optional plugin expansion. See [maps setup](plugins/maps/README.md) and
+[calculator setup](plugins/calculator/README.md), and
+[recipes setup](plugins/recipes/README.md), [DNS setup](plugins/dns/README.md),
+and [LDAP administration setup](plugins/ldap/README.md).
+Existing plugin ABI remains unchanged.
 
 ## DaemonContext ownership (dev3a)
 
@@ -39,7 +43,7 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The example and weather .so files are NOT installed by ordinary make install. See
+build and install. The example, weather, maps, calculator, recipes, DNS and LDAP .so files are NOT installed by ordinary make install. See
 [weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
@@ -47,15 +51,28 @@ Back up a locally customized service before running make install (which
 installs the packaged unit when present). You can also copy a compiled plugin into the
 configured directory manually.
 
-To build the minimal variant without native loading:
+LDAP and native plugin loading are both compiled in by default. Each is
+independently optional at build time:
 
 ```sh
-make clean
-WITH_PLUGINS=0 make -j"$(nproc)" PREFIX=/usr
+make -j"$(nproc)" PREFIX=/usr
+make -j"$(nproc)" PREFIX=/usr WITH_LDAP=0
+make -j"$(nproc)" PREFIX=/usr WITH_PLUGINS=0
+make -j"$(nproc)" PREFIX=/usr WITH_LDAP=0 WITH_PLUGINS=0
 ```
 
-Always clean when changing build flags, prefix, or plugin directory.
-AID still accepts existing config files without any plugin keys.
+Use `make build-options` to print effective options for the invocation.
+The Makefile tracks these two switches, PREFIX and PLUGIN_DIR, and rebuilds
+the daemon and utilities when their values change; no manual clean is needed
+when switching these options. Use the same options for build, test and install
+(which can also rebuild the binaries). Clean when changing the compiler,
+arbitrary compiler/linker flags, or architecture. With WITH_PLUGINS=0,
+standalone optional plugin build and test targets remain available, but
+the daemon cannot load them.
+
+Compilation support does not activate LDAP or plugins at runtime. AID still
+accepts existing config files without any plugin keys; disable LDAP/plugin
+runtime settings in aid.conf if those subsystems were compiled out.
 
 ## Enable and test
 
@@ -167,19 +184,55 @@ An AIDPluginIO instance carries one call's session ID, privilege state,
 arguments and caller-owned response buffer. Plugins do not access the
 daemon's private structures or provider credentials through the SDK.
 
+Dev7 adds an optional exported `aid_plugin_initialize_with_host` startup hook
+that replaces the ordinary initialize callback when present. It receives a
+size-tagged AIDPluginHost with a borrowed read-only system LDAP lookup
+configuration (NULL when disabled/not compiled). Trusted opting-in modules
+must copy required values during startup and never log credentials. Host
+and descriptor layout are independent; ABI 1 descriptors/IO are unchanged.
+The AID_PLUGIN_LOCAL_ONLY operation flag limits privileged operations to
+UNIX sessions. Normally this is manual-only; dev9 adds the explicit
+restricted AI read exception described below.
+Older daemons reject the new flag rather than permitting the command.
+Dev8 adds AID_PLUGIN_LOCAL_OR_ENCRYPTED_UDP, an alternative to LOCAL_ONLY
+for privileged operations. UNIX is accepted; plaintext UDP and
+serial are rejected. For UDP, the daemon checks the live listener encryption
+state under its mutex, then releases the mutex before consulting the optional
+exported aid_plugin_allow_encrypted_udp policy hook. Its exact SDK signature
+is in include/aid_plugin.h; it must return exactly 1 to allow the operation.
+A missing hook or any other return value denies access. The pure hook uses
+immutable plugin configuration and input, without I/O or state mutation.
+For restricted AI reads the catalog check passes NULL input; handle this
+without dereferencing it.
+This does not make AID1 authenticated encryption; the LDAP plugin restricts
+this default-off exception to read commands. ABI 1 layouts remain unchanged.
+
+Dev9 adds AID_PLUGIN_AI_RESTRICTED_READ, an AI-only operation flag requiring
+AI_CALLABLE, AI_JSON_INPUT, PRIVILEGED and exactly one of the transport flags.
+Export the pure aid_plugin_allow_ai_read hook (AIDPluginAIReadPolicy) to
+explicitly allow each operation using immutable startup state; only return
+1 to allow. Catalog and dispatch both check opt-in, enabled state, transport,
+queued privilege and the current session authorization generation. Ordinary
+privileged operations remain unavailable to models. Missing or denying
+policy hooks fail closed; the SDK layouts are unchanged. Never use this flag
+for writes or any operation that can change external state.
+
 The registry mutex protects enable state and active-call counters.
 The session mutex protects session state and authorization. No plugin callback
 runs under either mutex or the listener mutex. No plugin callback runs on the
 listener thread. Registered commands are not sent to Gemini or another
 provider and manual plugin output is not added to chat history. Automatic tool
 results are sent to the provider for the current turn only; the final reply
-is retained according to the usual session history rules.
+is retained according to the usual session history rules, except that entire
+turns advertising restricted read tools are excluded from history. Their
+final response is discarded if privilege has changed. This cannot recall
+information already sent to a provider or displayed to a client.
 
 ## Writing a plugin
 
 Use a shared library built for the daemon's CPU architecture and instantiate
-a static, immutable AIDPluginDescriptor. Export exactly the SDK entry
-function aid_plugin_get_descriptor; additional private symbols can be static.
+a static, immutable AIDPluginDescriptor. Export the SDK entry function aid_plugin_get_descriptor and any documented
+optional hooks the module implements; additional private symbols can be static.
 A plugin may initialize private state and release it after the daemon's workers
 join. See the SDK header for ownership and thread-safety details.
 
@@ -216,6 +269,8 @@ Flags:
   are required. Existing ABI 1 plugins with only AI_CALLABLE are manual-only.
   The SDK layout is unchanged. New modules with the new flag require dev3
   or later.
+- AID_PLUGIN_AI_RESTRICTED_READ: explicit AI-only privileged read; requires
+  dev9 and the per-plugin policy and transport restrictions above.
 
 For AI operations, supply a JSON schema with a flat object, properties of
 type string, integer, number or boolean, an explicit required array and
@@ -225,7 +280,9 @@ objects, arrays and unsupported keywords are excluded from the tool catalog.
 Use lowercase command names starting with an ASCII letter or underscore
 (after the slash). The daemon serializes the validated object into the same
 AIDPluginIO input buffer. A dual-purpose operation must handle both formats.
-Never mark a mutating, privileged or sensitive operation as an automatic tool.
+Never advertise mutating operations. Keep sensitive reads out of the catalog
+by default; only the explicitly restricted, policy-gated read flag permits
+privileged AI access.
   
 All native modules are trusted executable code, not sandboxed processes.
 Constructors can run at dlopen time before descriptor validation; ABI and
@@ -317,9 +374,10 @@ the OpenAI-compatible request sets tool_choice=none.
 Multiple calls are supported, with a maximum of 32 declarations and four
 calls per provider tool conversation (including rejected calls). Only the
 final synthesis step of an auto-chunked request can use tools. Both adapters
-cap HTTP request and response bodies at 1 MiB. Privileged operations
-are never advertised or executed by the model, even in AID# mode. A plugin
-disabled after advertisement is rejected before callback dispatch.
+cap HTTP request and response bodies at 1 MiB. Ordinary privileged operations are never advertised or executed by the
+model, even in AID# mode. Explicit restricted reads are available only with
+per-plugin opt-in and authorization checks (see above). A plugin disabled
+after advertisement is rejected before callback dispatch.
 
 Automatic tool execution increases provider round trips and can consume
 additional API quota. Use a client timeout of at least 180 seconds for
@@ -349,8 +407,31 @@ provider support and UNIX/serial tests still need target-system verification.
 2. Gemini automatic tool calling: verified on Jakku in dev3.
 3. DaemonContext and worker-flow ownership cleanup: dev3a.
 4. OpenAI-compatible tool adapter using the same registry: dev4, mock-tested.
-5. LDAP authentication worker: see [README-LDAP.md](README-LDAP.md);
-   validate on a deployed directory before official 0.5.0.
-6. Maps, recipes, plugin-specific configuration and other independent modules.
+5. LDAP authentication worker: verified on Jakku; released as 0.5.0.
+   See [README-LDAP.md](README-LDAP.md).
+6. [Maps](plugins/maps/README.md): 0.5.1-plugin-dev1, mock-tested; live provider
+   validation pending.
+7. [Calculator](plugins/calculator/README.md): 0.5.1-plugin-dev2; local
+   scientific math and unit conversion, ABI and automatic dispatch mock-tested.
+8. [Recipes](plugins/recipes/README.md): 0.5.1-plugin-dev3; local searchable
+   library, serving-size scaling and metric units, ABI and AI dispatch mock-tested.
+   Dev4 adds opt-in TheMealDB and Wikibooks search, source status and links,
+   with offline behavior preserved. Dev5 adds numbered online selection,
+   bounded source details and opt-in persistent shared UUID bookmarks.
+9. [DNS](plugins/dns/README.md): 0.5.1-plugin-dev6; read-only record lookups,
+   IPv4/IPv6 reverse DNS, SRV, TTLs, response codes and bounded UDP/TCP
+   transport with automatic AI dispatch.
+10. [LDAP administration](plugins/ldap/README.md): 0.5.1-plugin-dev9; separate
+    privileged read-only directory queries, system or independent config,
+    schema discovery, local UNIX or explicitly enabled legacy encrypted UDP.
+    Dev9 adds optional privileged AI reads and relative DNs. Keep
+    authentication in the core LDAP worker; no plaintext UDP or serial.
+    Staged writes, explicit confirmation and schema updates are next.
+11. Network: bounded diagnostic operations, with authorization and allowlists
+    before adding active probing.
+
+Future optional modules: market-data/watchlist tools, paper-trading analysis
+and probability/odds calculations. No brokerage or wagering execution is
+planned for the initial plugin expansion.
 
 Live unloading and full rolling history redesign remain outside this checkpoint.

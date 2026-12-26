@@ -22,9 +22,13 @@ typedef struct {
     AidToolEntry entries[AID_MAX_AI_TOOLS];
     size_t count;
     size_t calls;
+    gboolean privileged_at_enqueue;
+    guint64 auth_generation;
+    gboolean restricted_turn;
 } AidToolContext;
 
-void aid_tools_init(AidToolContext *tools, AidSession *session);
+void aid_tools_init(AidToolContext *tools, AidSession *session,
+                    gboolean privileged_at_enqueue, guint64 auth_generation);
 void aid_tools_free(AidToolContext *tools);
 char *aid_tools_call(AidToolContext *tools, const char *name,
                     struct json_object *arguments, gboolean *success);

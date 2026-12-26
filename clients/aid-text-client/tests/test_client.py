@@ -214,10 +214,16 @@ def main():
         terminal.expect(b"AID# ")
         terminal.send(b"/help\r")
         terminal.expect(b"Test help")
+        terminal.expect(b"LOCAL TEXT CLIENT COMMANDS")
+        terminal.expect(b"/color, /colors")
+        terminal.expect(b"/quit, /exit")
         terminal.expect(b"AID# ")
         # The last history item is /help, not a credential frame.
         terminal.send(b"\x1b[A\r")
         terminal.expect(b"Test help")
+        terminal.expect(b"LOCAL TEXT CLIENT COMMANDS")
+        terminal.expect(b"/color, /colors")
+        terminal.expect(b"/quit, /exit")
         terminal.expect(b"AID# ")
         terminal.send(b"helloX\x7f\r")
         terminal.expect(b"Echo: hello")
@@ -292,7 +298,22 @@ def main():
         terminal.send(b"hi\r")
         terminal.expect(b"\x1b[36mEcho: hi")
         terminal.expect(b"AID> ")
-        terminal.send(b"/colors output bright-green\r")
+        terminal.send(b"/help\r")
+        terminal.expect(b"Test help")
+        terminal.expect(b"LOCAL TEXT CLIENT COMMANDS")
+        terminal.expect(b"/colors output COLOR")
+        terminal.expect(b"/quit, /exit")
+        terminal.expect(b"AID> ")
+        terminal.send(b"/color --help\r")
+        terminal.expect(b"Usage: /colors")
+        terminal.expect(b"AID> ")
+        terminal.send(b"/colors list\r")
+        terminal.expect(b"#RRGGBB")
+        terminal.expect(b"AID> ")
+        terminal.send(b"/color status\r")
+        terminal.expect(b"Color mode: auto")
+        terminal.expect(b"AID> ")
+        terminal.send(b"/color output bright-green\r")
         terminal.expect(b"AID> ")
         terminal.send(b"hi\r")
         terminal.expect(b"\x1b[92mEcho: hi")
@@ -300,7 +321,9 @@ def main():
         terminal.send(b"/colors mode never\r")
         terminal.expect(b"AID> ")
         terminal.finish()
-        assert server.protocol.requests == [b"hi", b"hi"]
+        terminal_help = terminal.transcript
+        assert terminal_help.count(b"LOCAL TEXT CLIENT COMMANDS") == 1
+        assert server.protocol.requests == [b"hi", b"/help", b"hi"]
 
     with fixture() as server:
         process = subprocess.run([CLIENT] + options(server), input=b"/enable\n/quit\n",
@@ -315,7 +338,7 @@ def main():
                                  input=b"hi\n/quit\n", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  env=dict(ENV, AID_CLIENT_OUTPUT_COLOR="red"), timeout=8)
         assert b"\x1b[36mEcho: hi" in process.stdout  # CLI overrides environment.
-    print("AID client: UDP/AID1, LDAP success/failure/cancel, hidden password, terminal restoration, legacy opt-in, history/backspace, and configurable colors: PASS")
+    print("AID client: UDP/AID1, LDAP success/failure/cancel, hidden password, terminal restoration, legacy opt-in, history/backspace, configurable colors and combined local/daemon help: PASS")
     if unix_tested:
         print("UNIX socket authentication: PASS")
 

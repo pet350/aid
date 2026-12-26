@@ -11,8 +11,8 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 && argc != 5) {
-        fprintf(stderr, "usage: %s UDP_PORT MASTER_KEY [COMMAND EXPECTED]\n", argv[0]);
+    if (argc != 3 && argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: %s UDP_PORT MASTER_KEY [EXPECTED_VERSION | COMMAND EXPECTED]\n", argv[0]);
         return 2;
     }
     int udp_port = atoi(argv[1]);
@@ -68,7 +68,7 @@ int main(int argc, char **argv)
 
     char *decrypted_response = aid_transport_decrypt(response_buffer, master_key);
     if (!decrypted_response) return 12;
-    int result = strstr(decrypted_response, argc == 5 ? argv[4] : "AID 0.4.9") ? 0 : 13;
+    int result = strstr(decrypted_response, argc == 5 ? argv[4] : argc == 4 ? argv[3] : "AID ") ? 0 : 13;
     if (result == 0) puts("ENCRYPTED_UDP_COMPATIBILITY=PASS");
     else fprintf(stderr, "unexpected decrypted response: %s\n", decrypted_response);
     free(decrypted_response);

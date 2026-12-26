@@ -125,10 +125,13 @@ void aid_colors_list(void)
 
 bool aid_colors_command(AppContext *app, const char *command)
 {
-    if (strncmp(command, "/colors", 7) ||
-        (command[7] && !isspace((unsigned char)command[7]))) return false;
-
-    const char *arguments = command + 7;
+    static const char color_usage[] =
+        "Usage: /colors [status|list|prompt COLOR|input COLOR|output COLOR|error COLOR|mode auto|always|never]";
+    const size_t singular_length = sizeof("/color") - 1;
+    if (strncmp(command, "/color", singular_length)) return false;
+    const char *arguments = command + singular_length;
+    if (*arguments == 's') ++arguments;
+    if (*arguments && !isspace((unsigned char)*arguments)) return false;
     while (isspace((unsigned char)*arguments)) ++arguments;
     if (!*arguments || !strcmp(arguments, "status")) {
         printf("Color mode: %s\n", mode_names[app->colors.mode]);
@@ -136,6 +139,11 @@ bool aid_colors_command(AppContext *app, const char *command)
             printf("  %s: %s%s%s\n", role_names[index],
                    color_enabled(app, false) ? app->colors.sequence[index] : "",
                    app->colors.value[index], aid_color_reset(app, false));
+        return true;
+    }
+    if (!strcmp(arguments, "--help") || !strcmp(arguments, "help")) {
+        puts(color_usage);
+        puts("Use a named color or #RRGGBB. /color is an alias for /colors.");
         return true;
     }
     if (!strcmp(arguments, "list")) {
@@ -150,6 +158,6 @@ bool aid_colors_command(AppContext *app, const char *command)
                 !aid_color_set(app, (ColorRole)index, value)) return true;
         }
     }
-    aid_color_error(app, "Usage: /colors [status|list|prompt COLOR|input COLOR|output COLOR|error COLOR|mode auto|always|never]");
+    aid_color_error(app, color_usage);
     return true;
 }
