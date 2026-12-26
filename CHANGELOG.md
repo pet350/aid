@@ -1,3 +1,17 @@
+## 0.5.1-plugin-dev6 (development checkpoint)
+
+- Add optional dns.so 0.1.0: /dns and automatic AI lookups for A, AAAA,
+  PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA, with TTLs and DNS status.
+- Read the daemon host's configured nameservers or an administrator-defined
+  AID_DNS_SERVER numeric override. No arbitrary client-selected resolvers,
+  zone transfers, updates, shell commands or new runtime dependencies.
+- Use bounded connected UDP plus TCP fallback, transaction/question
+  matching, a shared six-second deadline, terminal-safe record decoding
+  and worker-local context; no additional threads or global DNS state.
+- Add plugin-dns, install-dns-plugin and test-dns targets, including
+  loopback UDP/TCP, malformed replies, reverse DNS, concurrency, timeout
+  and real daemon manual/automatic dispatch tests. Preserve ABI 1.
+
 ## 0.5.1-plugin-dev5 (development checkpoint)
 
 - Recipes.so 0.3.0: numbered online search results and /recipes show

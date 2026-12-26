@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev5 — recipe bookmarks development checkpoint
+# AID 0.5.1-plugin-dev6 — DNS development checkpoint
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -15,7 +15,11 @@ Wikibooks Cookbook and TheMealDB using their APIs. See the plugin README
 for opt-in environment settings and development key requirements. Online
 results are numbered; use /recipes show <number> to view details and
 /recipes bookmark <number> in privileged mode to save a persistent UUID
-when shared bookmark storage is configured.
+when shared bookmark storage is configured. The optional [DNS module](plugins/dns/README.md)
+adds read-only A, AAAA, PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA records
+using /dns or automatic AI tools and the daemon host's configured resolver.
+It requires no API key or extra runtime library; use trusted clients and
+consider internal DNS disclosure before enabling automatic tools.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication

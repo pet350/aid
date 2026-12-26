@@ -1,9 +1,10 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev5 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev6 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
-[recipes setup](plugins/recipes/README.md). Existing plugin ABI remains unchanged.
+[recipes setup](plugins/recipes/README.md), and [DNS setup](plugins/dns/README.md).
+Existing plugin ABI remains unchanged.
 
 ## DaemonContext ownership (dev3a)
 
@@ -41,7 +42,7 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The example, weather, maps, calculator and recipes .so files are NOT installed by ordinary make install. See
+build and install. The example, weather, maps, calculator, recipes and DNS .so files are NOT installed by ordinary make install. See
 [weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
@@ -375,7 +376,9 @@ provider support and UNIX/serial tests still need target-system verification.
    Dev4 adds opt-in TheMealDB and Wikibooks search, source status and links,
    with offline behavior preserved. Dev5 adds numbered online selection,
    bounded source details and opt-in persistent shared UUID bookmarks.
-9. DNS: read-only record lookups and diagnostics.
+9. [DNS](plugins/dns/README.md): 0.5.1-plugin-dev6; read-only record lookups,
+   IPv4/IPv6 reverse DNS, SRV, TTLs, response codes and bounded UDP/TCP
+   transport with automatic AI dispatch.
 10. LDAP: separate, authorized read-only directory queries; keep authentication
     in the core LDAP worker.
 11. Network: bounded diagnostic operations, with authorization and allowlists

@@ -67,7 +67,7 @@ $(CRYPT): src/crypt_tool.o src/crypto.o
 WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
-plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes
+plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes plugin-dns
 plugin-weather: plugins/weather/weather.so
 plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
@@ -120,6 +120,19 @@ test-recipes: plugin-recipes
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(RECIPES_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_RECIPES_TEST -o tests/build/recipes-test.so $(RECIPES_SRC) $(shell pkg-config --libs $(RECIPES_PKGS)) -pthread
 	$(PYTHON) tests/test_recipes.py plugins/recipes/recipes.so $(RECIPES_DAEMON)
 	$(PYTHON) tests/test_recipes_online.py tests/build/recipes-test.so $(RECIPES_DAEMON)
+# DNS uses POSIX sockets and the existing JSON-C dependency.
+.PHONY: plugin-dns install-dns-plugin test-dns
+DNS_SRC = plugins/dns/dns.c plugins/dns/dns_packet.c plugins/dns/dns_query.c
+DNS_HEADERS = plugins/dns/dns.h include/aid_plugin.h
+plugin-dns: plugins/dns/dns.so
+plugins/dns/dns.so: $(DNS_SRC) $(DNS_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(DNS_SRC) $(shell pkg-config --libs json-c)
+install-dns-plugin: plugin-dns
+	install -Dm755 plugins/dns/dns.so $(DESTDIR)$(PLUGIN_DIR)/dns.so
+test-dns: plugin-dns
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_DNS_TEST -o tests/build/dns-test.so $(DNS_SRC) $(shell pkg-config --libs json-c)
+	$(PYTHON) tests/test_dns.py tests/build/dns-test.so plugins/dns/dns.so $(DNS_DAEMON)
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 install-example-plugin: plugins/example/example.so
@@ -135,6 +148,8 @@ WEATHER_DAEMON = ./$(TARGET)
 MAPS_DAEMON = ./$(TARGET)
 CALCULATOR_DAEMON = ./$(TARGET)
 RECIPES_DAEMON = ./$(TARGET)
+DNS_DAEMON = ./$(TARGET)
+test-dns: $(TARGET)
 test-recipes: $(TARGET)
 test-calculator: $(TARGET)
 test-maps: $(TARGET)
@@ -152,7 +167,7 @@ test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
 	$(PYTHON) tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
 	$(PYTHON) tests/test_openai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
-test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes
+test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes test-dns
 endif
 
 test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
@@ -166,7 +181,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 clean:
 	rm -rf tests/build
 	rm -f $(BUILD_CONFIG) $(BUILD_CONFIG).tmp
-	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so plugins/dns/dns.so
 	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid
