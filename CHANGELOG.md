@@ -1,3 +1,16 @@
+## 0.5.1-plugin-dev4 (development checkpoint)
+
+- Recipes.so 0.2.0 adds opt-in online search via official TheMealDB V1
+  and Wikibooks Cookbook APIs; /recipes online and /recipeweb search by
+  keywords or dish name, and /recipes sources shows source status.
+- Return source titles and links, with at most five results per provider.
+  Preserve the offline library, existing serving/metric conversion and ABI 1.
+- Source settings are startup snapshots. HTTPS-only fixed endpoints, bounded
+  transfers, no redirects or retries, and partial failure reporting run on
+  existing session workers; diagnostics omit API keys and query text.
+- Add deterministic loopback API and Gemini tool-dispatch tests. Broader
+  web search and full remote recipe retrieval remain future work.
+
 ## 0.5.1-plugin-dev3 (development checkpoint)
 
 - Add optional recipes.so 0.1.0: /recipes search and /recipe detail,

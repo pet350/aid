@@ -23,10 +23,10 @@ def direct_tests(module_path):
     module.aid_plugin_get_descriptor.restype = C.POINTER(Descriptor)
     descriptor = module.aid_plugin_get_descriptor().contents
     assert descriptor.abi_version == 1 and descriptor.name == b"recipes"
-    assert descriptor.operation_count == 2 and descriptor.initialize and descriptor.shutdown
+    assert descriptor.operation_count == 3 and descriptor.initialize and descriptor.shutdown
     operations = {operation.command.decode(): operation for operation in
                   descriptor.operations[:descriptor.operation_count]}
-    assert set(operations) == {"/recipe", "/recipes"}
+    assert set(operations) == {"/recipe", "/recipes", "/recipeweb"}
     assert all(operation.flags == 13 for operation in operations.values())
 
     def start(path=None, success=True):
@@ -74,6 +74,9 @@ def direct_tests(module_path):
             assert "Servings: 8 (original: 4)" in scaled and "- 24 oz dry pasta" in scaled
             assert "- 8 garlic cloves" in scaled and "- salt and black pepper (as needed)" in scaled
             assert "Directions are unchanged" in scaled
+            assert scaled == run(state, "/recipes", "scale lemon-garlic-pasta 8")
+            assert "Recipes:" in run(state, "/recipes", "scale lemon-garlic-pasta 0", False)
+            assert "Recipes:" in run(state, "/recipes", "scale lemon-garlic-pasta 8 --bad", False)
             metric = run(state, "/recipe", {"id": "lemon-garlic-pasta", "servings": 8, "metric": True})
             assert "- 680.4 g dry pasta" in metric and "- 88.72 mL olive oil" in metric
             assert "- 8 garlic cloves" in metric and "approximate US volume/mass" in metric
@@ -189,7 +192,7 @@ class MockGemini(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert self.path.startswith("/v1beta/models/test:generateContent?key=")
             declarations = [item for group in body["tools"] for item in group["functionDeclarations"]]
-            assert {item["name"] for item in declarations} == {"recipes", "recipe"}, declarations
+            assert {item["name"] for item in declarations} == {"recipes", "recipe", "recipeweb"}, declarations
             if len(body["contents"]) == 1:
                 parts = [{"functionCall": {"name": "recipes", "id": "search-1",
                                          "args": {"query": "chicken rice"}},
@@ -271,8 +274,10 @@ encryption=false
                         client.connect(("127.0.0.1", udp_port))
                         for prompt, expected in [
                                 ("/help", "/recipes"),
-                                ("/plugins info recipes", "Operations: 2"),
+                                ("/plugins info recipes", "Operations: 3"),
                                 ("/recipes chicken rice", "chicken-rice-skillet:"),
+                                ("/recipeweb chili", "online search disabled"),
+                                ("/recipes sources", "Online search: disabled"),
                                 ("/recipe chicken-rice-skillet --servings 8", "- 4 cup fully cooked chicken"),
                                 ("/recipe missing", "recipe not found")]:
                             client.send(prompt.encode())

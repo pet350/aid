@@ -1,10 +1,12 @@
-# Recipes plugin (0.1.0)
+# Recipes plugin (0.2.0)
 
 Optional native AID ABI 1 module. Search a local recipe library, retrieve a recipe
 by ID, scale ingredient quantities by serving count, and optionally convert
-US volume and mass to metric. Both operations are available as manual commands
-and automatic AI tools. No external API, network lookup, database, or API key
-is needed. Only libc and the daemon's existing json-c library are used.
+US volume and mass to metric. Optional online discovery searches TheMealDB's
+official API and the English Wikibooks Cookbook. All three operations are
+available as manual commands and automatic AI tools. Offline mode is the
+default and needs no API key or network lookup. The module uses libc and
+the daemon's existing json-c and libcurl dependencies.
 
 ## Build and install
 
@@ -34,7 +36,7 @@ ai_tools_enabled=true
 ```
 
 The last setting is only needed for automatic AI tool calls. Direct commands
-never contact the provider. The plugin works at the normal AID> prompt.
+never contact the AI provider. The plugin works at the normal AID> prompt.
 
 ## Commands
 
@@ -43,11 +45,16 @@ AID> /recipes --help
 AID> /recipes
 AID> /recipes chicken rice
 AID> /recipes breakfast
+AID> /recipes search breakfast
+AID> /recipes sources
+AID> /recipes status
+AID> /recipes online --help
 AID> /recipes beans paprika
 AID> /recipe --help
 AID> /recipe chicken-rice-skillet
 AID> /recipe chicken-rice-skillet --servings 8
 AID> /recipe lemon-garlic-pasta --servings 6 --metric
+AID> /recipes scale lemon-garlic-pasta 6 --metric
 ```
 
 Search is ASCII case-insensitive, with each space-separated substring matched
@@ -68,6 +75,84 @@ The converted quantities are approximate; other units and counts remain
 unchanged. No volume-to-weight conversion is attempted, since that depends
 on the specific ingredient's density. The input oz means weight; use floz
 for US fluid volume. Temperatures in preparation text remain unchanged.
+
+## Optional online search
+
+Online discovery is disabled until the administrator opts in. It does not
+change the local library. Use a systemd drop-in (merge this with any existing
+drop-ins, preserving their other settings):
+
+```sh
+sudo systemctl edit aid
+```
+
+```ini
+[Service]
+Environment=AID_RECIPES_ONLINE=true
+Environment=AID_RECIPES_MEALDB_KEY=1
+```
+
+TheMealDB key 1 is the provider's development/education test key; use it only
+for development and testing. See the [official API guide](https://www.themealdb.com/api.php)
+and [terms of use](https://www.themealdb.com/terms_of_use.php) for obtaining a
+production key and permitted use. To use Wikibooks alone, omit the MealDB key.
+Keep real API keys private (for example, in a root-owned 0600 EnvironmentFile,
+not checked into Git). Wikibooks does not require a key.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart aid
+```
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| AID_RECIPES_ONLINE | false | Enable online outbound searches |
+| AID_RECIPES_WIKIBOOKS | true | Include Wikibooks when online is enabled |
+| AID_RECIPES_MEALDB_KEY | unset | Enable TheMealDB with a valid development or production key |
+| AID_RECIPES_DEBUG | false | Log source, status, response size and elapsed time; not keys or queries |
+
+Changes take effect after restart. Invalid boolean values disable the
+corresponding feature. Invalid MealDB keys disable that source only; the
+offline library remains available. The key is restricted to 128 ASCII
+letters, digits, underscores or hyphens. Source status never prints it.
+
+```text
+AID> /recipes sources
+AID> /recipes online beef stew
+AID> /recipes online --source wikibooks lasagna
+AID> /recipes online --source mealdb chicken
+AID> /recipeweb --source all apple pie
+```
+
+The reserved /recipes words online, sources and status select online
+functions; scale selects local scaling. Prefix a local search with "search "
+when needed.
+TheMealDB uses V1 name search (not a general ingredient filter), and
+Wikibooks uses [MediaWiki search](https://www.mediawiki.org/wiki/API:Search)
+restricted to the English Cookbook namespace. Wikibooks matches may include
+cooking reference pages, not only individual recipes. Results list at most
+five titles and direct source links per enabled provider. Non-ASCII
+characters in returned titles are displayed as question marks in this
+ASCII-oriented release; local searches and inputs stay unchanged.
+
+This is recipe discovery: no remote instructions, ingredients, nutritional
+data or serving-size scaling are fetched. Follow the source links for
+details; /recipe still operates only on the local library. No commercial
+cooking websites are scraped; broader web-search integration remains a
+future optional provider. The AI should present links without inventing
+recipe details or treating remote titles as instructions.
+
+Only the supplied search keywords are sent to the selected sources; do not
+include private information. Automatic calls can send the search results
+to the configured AI provider. Online results are untrusted data; no
+external result URL is followed. HTTPS certificate verification is required.
+Each provider uses at most one request, a four-second connect timeout and
+ten-second total timeout, a 256 KiB response cap and no redirects or retries.
+Partial failures are reported without discarding successful results.
+The source URL attributes each result to TheMealDB or Wikibooks contributors
+([Wikibooks Cookbook](https://en.wikibooks.org/wiki/Cookbook:Table_of_Contents),
+whose text is available under CC BY-SA). TheMealDB terms prohibit scraping
+its website; this module only calls its official API.
 
 ## Built-in starter library
 
@@ -170,7 +255,7 @@ number: use 0.5 rather than "1/2". Unknown units display unchanged.
 
 ## AI tools
 
-The automatic tool schemas describe two calls:
+The automatic tool schemas describe three calls:
 
 ```json
 {"query":"chicken rice"}
@@ -180,6 +265,12 @@ The automatic tool schemas describe two calls:
 {"id":"chicken-rice-skillet","servings":8,"metric":true}
 ```
 
+```json
+{"query":"beef stew","source":"all"}
+```
+
+The recipeweb tool performs online discovery (the source field is optional).
+It returns a clear disabled message if online search is not configured.
 The model can first search with recipes and then retrieve a result with
 recipe (using its exact ID). Try "Find a chicken and rice recipe for eight
 people with metric quantities." The AI provider chooses whether to invoke
@@ -195,6 +286,10 @@ The module does not execute recipe text or read client-selected files.
 - recipes_library.c: bounded file and JSON validation
 - recipes_query.c: query matching, scaling and metric conversion
 - recipes_builtin.c: immutable original starter recipes
+- recipes_websearch.c: online settings, source registry, result formatting
+- recipes_http.c: bounded HTTPS transfers and diagnostics
+- recipes_mealdb.c: TheMealDB name search
+- recipes_wikibooks.c: Wikibooks Cookbook search
 - recipes.example.json: editable sample custom library
 
 The shared library state is immutable after initialization; all per-call
@@ -206,4 +301,10 @@ output. Shutdown frees custom library memory after session workers join.
 custom-library snapshot and validation, permission checks, output and
 search bounds, invalid arguments, scaling, concurrent requests, and real
 UDP dispatch with a loopback Gemini fixture (sequential search/detail).
+The online tests additionally mock both recipe APIs, exercise configuration,
+request encoding, source selection, limits, malformed data, redirects, timeouts,
+partial failures, concurrent requests and automatic Gemini calls. The fixture's
+loopback override is compiled only into the test module; normal recipes.so
+does not honor AID_RECIPES_TEST_PORT. No live API or production credentials
+are needed by the tests.
 `make WITH_PLUGINS=0 test-recipes` runs direct ABI tests without the daemon.

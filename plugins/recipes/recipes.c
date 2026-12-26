@@ -1,4 +1,4 @@
-/* AID recipe plugin: manual commands and automatic structured AI tools. */
+/* AID recipe plugin: local library, online discovery and AI tools. */
 #define _GNU_SOURCE
 #include "recipes.h"
 #include <ctype.h>
@@ -15,13 +15,23 @@ static const char search_help[] =
     "All words must match; search is case-insensitive.\n"
     "Examples: /recipes chicken rice; /recipes breakfast\n"
     "Omit search words to list recipes.\n"
-    "Use /recipe <id> [--servings N] [--metric] for the recipe.\n";
+    "Use /recipe <id> [--servings N] [--metric] for the recipe.\n"
+    "Alias: /recipes scale <id> <servings> [--metric].\n"
+    "Use /recipes online <query> for online discovery.\n"
+    "Use /recipes sources or /recipes status to view configured sources.\n";
 
 static const char detail_help[] =
     "Usage: /recipe <id> [--servings 1-100] [--metric]\n"
     "Example: /recipe lemon-garlic-pasta --servings 8 --metric\n"
     "Use /recipes to find a recipe ID. Ingredient quantities scale; directions do not.\n"
     "--metric converts US cooking volume and mass to metric, not density.\n";
+
+static const char online_help[] =
+    "Usage: /recipes online [--source all|wikibooks|mealdb] <query>\n"
+    "Alias: /recipeweb [--source all|wikibooks|mealdb] <query>\n"
+    "Examples: /recipes online beef stew; /recipes online --source mealdb chicken\n"
+    "Returns source titles and links, not full recipes or scaled quantities.\n"
+    "Use /recipes sources to see which online sources are enabled.\n";
 
 bool recipes_append(RecipesContext *context, const char *format, ...)
 {
@@ -130,6 +140,27 @@ static bool parse_text(RecipesContext *context, const char *input, bool detail)
     return true;
 }
 
+static bool parse_scale(RecipesContext *context, const char *input)
+{
+    char buffer[256];
+    if (!copy_argument(buffer, sizeof(buffer), input, strlen(input), false))
+        return false;
+    char *save_pointer = NULL;
+    char *id = strtok_r(buffer, " ", &save_pointer);
+    char *servings = strtok_r(NULL, " ", &save_pointer);
+    char *option = strtok_r(NULL, " ", &save_pointer);
+    if (!id || !recipes_valid_id(id) || !servings ||
+        !parse_servings(servings, &context->servings))
+        return false;
+    if (option) {
+        if (strcmp(option, "--metric") || strtok_r(NULL, " ", &save_pointer))
+            return false;
+        context->metric = true;
+    }
+    snprintf(context->id, sizeof(context->id), "%s", id);
+    return true;
+}
+
 static bool parse_structured(RecipesContext *context, const char *input, bool detail)
 {
     struct json_object *arguments = recipes_parse_json(input, strlen(input));
@@ -165,7 +196,73 @@ static bool parse_structured(RecipesContext *context, const char *input, bool de
     return valid && (!detail || context->id[0]);
 }
 
-static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail)
+static bool parse_source(RecipesContext *context, const char *source)
+{
+    if (!strcmp(source, "all"))
+        context->source = RECIPES_SOURCE_ALL;
+    else if (!strcmp(source, "wikibooks"))
+        context->source = RECIPES_SOURCE_WIKIBOOKS;
+    else if (!strcmp(source, "mealdb"))
+        context->source = RECIPES_SOURCE_MEALDB;
+    else
+        return false;
+    return true;
+}
+
+static bool parse_online(RecipesContext *context, const char *input)
+{
+    if (*input == '{') {
+        struct json_object *arguments = recipes_parse_json(input, strlen(input));
+        if (!arguments)
+            return false;
+        bool valid = true;
+        json_object_object_foreach(arguments, name, value) {
+            if (!strcmp(name, "query"))
+                valid = copy_json_string(context->query, sizeof(context->query), value, false);
+            else if (!strcmp(name, "source")) {
+                char source[16];
+                valid = copy_json_string(source, sizeof(source), value, false) &&
+                        parse_source(context, source);
+            } else
+                valid = false;
+            if (!valid)
+                break;
+        }
+        json_object_put(arguments);
+        return valid && context->query[0];
+    }
+
+    if (!strncmp(input, "--source", 8) && isspace((unsigned char)input[8])) {
+        input += 8;
+        while (isspace((unsigned char)*input))
+            ++input;
+        const char *end = input;
+        while (*end && !isspace((unsigned char)*end))
+            ++end;
+        char source[16];
+        if (!copy_argument(source, sizeof(source), input, (size_t)(end - input), false) ||
+            !parse_source(context, source))
+            return false;
+        input = end;
+        while (isspace((unsigned char)*input))
+            ++input;
+    }
+    if (*input == '-' && input[1] == '-')
+        return false;
+    return copy_argument(context->query, sizeof(context->query), input, strlen(input), false);
+}
+
+static int execute_online(RecipesContext *context, const char *input)
+{
+    if (!*input || !strcmp(input, "--help"))
+        return recipes_append(context, "%s", online_help) ? 0 : fail(context, context->error);
+    if (!parse_online(context, input))
+        return fail(context, "invalid online arguments; see /recipeweb --help");
+    int result = recipes_online_search(context);
+    return context->error ? fail(context, context->error) : result;
+}
+
+static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail, bool online)
 {
     if (!io || io->struct_size < sizeof(*io) || !io->output || !io->output_capacity)
         return -1;
@@ -180,6 +277,30 @@ static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail)
     const char *input = io->input;
     while (isspace((unsigned char)*input))
         ++input;
+    if (online)
+        return execute_online(&context, input);
+    bool scale_alias = false;
+    if (!detail) {
+        if (!strcmp(input, "status") || !strcmp(input, "sources"))
+            return recipes_online_status(&context) ? 0 : fail(&context, context.error);
+        if (!strncmp(input, "online", 6) &&
+            (!input[6] || isspace((unsigned char)input[6]))) {
+            input += 6;
+            while (isspace((unsigned char)*input))
+                ++input;
+            return execute_online(&context, input);
+        }
+        if (!strncmp(input, "scale", 5) && isspace((unsigned char)input[5])) {
+            input += 5;
+            while (isspace((unsigned char)*input))
+                ++input;
+            scale_alias = detail = true;
+        } else if (!strncmp(input, "search", 6) && isspace((unsigned char)input[6])) {
+            input += 6;
+            while (isspace((unsigned char)*input))
+                ++input;
+        }
+    }
     if (!strcmp(input, "--help") || (detail && !*input)) {
         if (!recipes_append(&context, "%s", detail ? detail_help : search_help))
             return fail(&context, "output buffer too small");
@@ -195,8 +316,9 @@ static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail)
         return fail(&context, "unable to activate numeric locale");
     }
 
-    bool valid = *input == '{' ? parse_structured(&context, input, detail) :
-                                   parse_text(&context, input, detail);
+    bool valid = scale_alias ? parse_scale(&context, input) :
+                 *input == '{' ? parse_structured(&context, input, detail) :
+                                 parse_text(&context, input, detail);
     if (!valid)
         context.error = "invalid arguments; see --help";
     else
@@ -209,12 +331,17 @@ static int execute_recipe(void *plugin_state, AIDPluginIO *io, bool detail)
 
 static int search(void *plugin_state, AIDPluginIO *io)
 {
-    return execute_recipe(plugin_state, io, false);
+    return execute_recipe(plugin_state, io, false, false);
 }
 
 static int detail(void *plugin_state, AIDPluginIO *io)
 {
-    return execute_recipe(plugin_state, io, true);
+    return execute_recipe(plugin_state, io, true, false);
+}
+
+static int online_search(void *plugin_state, AIDPluginIO *io)
+{
+    return execute_recipe(plugin_state, io, false, true);
 }
 
 static int initialize(void **plugin_state)
@@ -226,6 +353,7 @@ static int initialize(void **plugin_state)
         free(library);
         return -1;
     }
+    recipes_online_initialize(library);
     *plugin_state = library;
     return 0;
 }
@@ -259,6 +387,16 @@ static const AIDPluginOperation operations[] = {
             "\"required\":[\"id\"],\"additionalProperties\":false}",
         .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT,
         .execute = detail
+    },
+    {
+        .name = "recipeweb", .command = "/recipeweb",
+        .description = "Search online cookbook sources by dish or keywords; returns untrusted titles and links, not full recipes. /recipeweb --help",
+        .parameters_json = "{\"type\":\"object\",\"properties\":{"
+            "\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160,\"description\":\"Recipe name or short search keywords\"},"
+            "\"source\":{\"type\":\"string\",\"minLength\":3,\"maxLength\":9,\"description\":\"Optional: all (default), wikibooks, or mealdb\"}},"
+            "\"required\":[\"query\"],\"additionalProperties\":false}",
+        .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT,
+        .execute = online_search
     }
 };
 
@@ -267,7 +405,7 @@ static const AIDPluginDescriptor descriptor = {
     .struct_size = sizeof(AIDPluginDescriptor),
     .name = "recipes",
     .version = RECIPES_VERSION,
-    .description = "Offline searchable recipe library with serving and metric conversion",
+    .description = "Local recipe library with serving/metric conversion and optional online cookbook search",
     .operations = operations,
     .operation_count = sizeof(operations) / sizeof(operations[0]),
     .initialize = initialize,
