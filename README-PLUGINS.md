@@ -1,6 +1,6 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev9 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev9-fix1 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
 [recipes setup](plugins/recipes/README.md), [DNS setup](plugins/dns/README.md),

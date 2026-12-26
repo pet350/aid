@@ -209,7 +209,16 @@ test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes test-dns
 endif
 
-test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
+# Focused retry safety tests; optionally pass RETRY_TEST_SANITIZERS to GCC/Clang.
+.PHONY: test-retry-unit test-retry
+test-retry-unit:
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) $(RETRY_TEST_SANITIZERS) -Isrc -o tests/build/test-retry tests/test_retry.c src/ai_retry.c $(shell pkg-config --libs json-c) -Wl,--wrap=sleep
+	./tests/build/test-retry
+test-retry: $(TARGET) $(KEYGEN) test-retry-unit
+	$(PYTHON) tests/test_retry_config.py ./$(TARGET) ./$(KEYGEN)
+
+test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk test-retry
 	./$(CRYPT) --self-test
 	$(CC) $(CFLAGS) -Isrc -o /tmp/aid-test-transport tests/test_transport.c src/crypto.o $(LDLIBS)
 	/tmp/aid-test-transport

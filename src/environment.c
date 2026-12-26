@@ -6,6 +6,7 @@
 // 10/2026
 
 #include "environment.h"
+#include "ai_retry.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -139,8 +140,21 @@ int aid_environment_apply(DaemonContext *daemon_context)
     replace_size_environment(&daemon_context->chunk.overlap,"AID_CHUNK_OVERLAP");
     daemon_context->chunk.enabled = boolean_env("AID_AUTO_CHUNK", daemon_context->chunk.enabled);
 
-    replace_integer_environment(&daemon_context->retry.max_retries,"AID_RETRIES");
-    replace_integer_environment(&daemon_context->retry.delay_sec,"AID_RETRY_DELAY");
+    /* Explicitly set empty strings are invalid, not absent. */
+    const char *retry_count = getenv("AID_RETRIES");
+    if (retry_count && aid_retry_parse_value(retry_count, AID_RETRY_MAX_RETRIES,
+                                            &daemon_context->retry.max_retries) != 0) {
+        daemon_context_error(daemon_context, "AID_RETRIES must be an integer in range 0-%d",
+                             AID_RETRY_MAX_RETRIES);
+        return -1;
+    }
+    const char *retry_delay = getenv("AID_RETRY_DELAY");
+    if (retry_delay && aid_retry_parse_value(retry_delay, AID_RETRY_MAX_BASE_DELAY,
+                                            &daemon_context->retry.delay_sec) != 0) {
+        daemon_context_error(daemon_context, "AID_RETRY_DELAY must be an integer in range 0-%d",
+                             AID_RETRY_MAX_BASE_DELAY);
+        return -1;
+    }
     daemon_context->retry.enabled = boolean_env("AID_RETRY_ENABLED", daemon_context->retry.enabled);
 
     replace_string_environment(&daemon_context->files.pid_file,"AID_PID_FILE");

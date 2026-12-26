@@ -49,7 +49,7 @@ char *aid_help_response(DaemonContext *dc, gboolean privileged)
         "  /ai retry on          Enable AI retries\n"
         "  /ai retry off         Disable AI retries\n"
         "  /ai retry status      Display AI retry state\n"
-        "  /ai retry max <n>     Set maximum retry attempts (0-100)\n"
+        "  /ai retry max <n>     Set maximum retries (0-100)\n"
         "  /ai retry delay <s>   Set base retry delay in seconds (0-3600)\n"
         "  /plugins enable <name>  Enable a loaded plugin\n"
         "  /plugins disable <name> Disable a loaded plugin\n"

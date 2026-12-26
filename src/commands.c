@@ -15,6 +15,7 @@
 #include "io.h"
 #include "help.h"
 #include "plugin_manager.h"
+#include "ai_retry.h"
 #include <time.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -79,8 +80,8 @@ void aid_commands_usage(const char *program)
     printf("\nChunk/retry:\n");
     printf("      --max-chunk BYTES         Maximum AI chunk size\n");
     printf("      --chunk-overlap BYTES     Chunk overlap\n");
-    printf("      --retries N               Maximum AI retries\n");
-    printf("      --retry-delay SEC         Base retry delay\n");
+    printf("      --retries N               Maximum AI retries (0-%d)\n", AID_RETRY_MAX_RETRIES);
+    printf("      --retry-delay SEC         Base retry delay (0-%d seconds)\n", AID_RETRY_MAX_BASE_DELAY);
     printf("\nOther:\n");
     printf("  -V, --version                 Show version\n");
     printf("  -h, --help                    Show this help\n");
@@ -236,8 +237,22 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         case OPT_MASTER_KEY: free(daemon_context->security.master_key); daemon_context->security.master_key=strdup(optarg); break;
         case OPT_MAX_CHUNK: daemon_context->chunk.max_chunk=(size_t)strtoull(optarg,NULL,10); break;
         case OPT_CHUNK_OVERLAP: daemon_context->chunk.overlap=(size_t)strtoull(optarg,NULL,10); break;
-        case OPT_RETRIES: daemon_context->retry.max_retries=atoi(optarg); break;
-        case OPT_RETRY_DELAY: daemon_context->retry.delay_sec=atoi(optarg); break;
+        case OPT_RETRIES:
+            if (aid_retry_parse_value(optarg, AID_RETRY_MAX_RETRIES,
+                                      &daemon_context->retry.max_retries) != 0) {
+                daemon_context_error(daemon_context, "--retries must be an integer in range 0-%d",
+                                     AID_RETRY_MAX_RETRIES);
+                return -1;
+            }
+            break;
+        case OPT_RETRY_DELAY:
+            if (aid_retry_parse_value(optarg, AID_RETRY_MAX_BASE_DELAY,
+                                      &daemon_context->retry.delay_sec) != 0) {
+                daemon_context_error(daemon_context, "--retry-delay must be an integer in range 0-%d",
+                                     AID_RETRY_MAX_BASE_DELAY);
+                return -1;
+            }
+            break;
         case OPT_MAX_SESSIONS:
             daemon_context->runtime.max_sessions=atoi(optarg);
             if (daemon_context->runtime.max_sessions < 1 || daemon_context->runtime.max_sessions > AID_MAX_SESSIONS) {
@@ -277,7 +292,9 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         case OPT_LISTENER_OVERRIDE:
             if (aid_listener_apply_override(daemon_context, optarg) != 0) return -1;
             break;
-        default: aid_commands_usage(argv[0]); return 2;
+        default:
+            daemon_context_error(daemon_context, "invalid or incomplete command-line option");
+            return -1;
         }
     }
 
@@ -320,7 +337,8 @@ static gboolean privileged_command(const char *command)
         !strcmp(command, "/verbose on") || !strcmp(command, "/verbose off") ||
         !strcmp(command, "/dump config") || !strcmp(command, "/ai retry on") ||
         !strcmp(command, "/ai retry off")) return TRUE;
-    if (!strncmp(command, "/ai retry max ", 14) || !strncmp(command, "/ai retry delay ", 16)) return TRUE;
+    if (!strcmp(command, "/ai retry max") || !strncmp(command, "/ai retry max ", 14) ||
+        !strcmp(command, "/ai retry delay") || !strncmp(command, "/ai retry delay ", 16)) return TRUE;
     if (!strncmp(command, "/listeners add", 14) && (command[14] == '\0' || isspace((unsigned char)command[14]))) return TRUE;
     if (!strncmp(command, "/listeners stop", 15) && (command[15] == '\0' || isspace((unsigned char)command[15]))) return TRUE;
     if (!strncmp(command, "/listeners reset", 16) && (command[16] == '\0' || isspace((unsigned char)command[16]))) return TRUE;
@@ -554,10 +572,31 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
                 else if (reset_result == -2) response = command_response("%% Listener '%s' failed to restart. Check the daemon log.\nAID#", name);
                 else response = command_response("%% Unknown listener '%s'. Use /listeners to list names.\nAID#", name);
             }
-        } else if (!strncmp(command, "/ai retry on", 12) && (command[12] == '\0' || isspace((unsigned char)command[12]))) { daemon_context->retry.enabled = TRUE; response = strdup("AI retry enabled.\nAID#"); }
-        else if (!strncmp(command, "/ai retry off", 13) && (command[13] == '\0' || isspace((unsigned char)command[13]))) { daemon_context->retry.enabled = FALSE; response = strdup("AI retry disabled.\nAID#"); }
-        else if (!strncmp(command, "/ai retry max ", 14)) { int value=atoi(command+14); if(value<0||value>100) response=strdup("% Invalid retry count. Use 0-100.\n"); else { daemon_context->retry.max_retries=value; response=command_response("AI retry max set to %d.\nAID#",value); } }
-        else if (!strncmp(command, "/ai retry delay ", 16)) { int value=atoi(command+16); if(value<0||value>3600) response=strdup("% Invalid retry delay. Use 0-3600 seconds.\n"); else { daemon_context->retry.delay_sec=value; response=command_response("AI retry delay set to %d seconds.\nAID#",value); } }
+        } else if (!strcmp(command, "/ai retry on") || !strcmp(command, "/ai retry off")) {
+            gboolean enabled = !strcmp(command, "/ai retry on");
+            pthread_mutex_lock(&daemon_context->stats.mutex);
+            daemon_context->retry.enabled = enabled;
+            pthread_mutex_unlock(&daemon_context->stats.mutex);
+            response = strdup(enabled ? "AI retry enabled.\nAID#" : "AI retry disabled.\nAID#");
+        } else if (!strcmp(command, "/ai retry max") || !strncmp(command, "/ai retry max ", 14) ||
+                   !strcmp(command, "/ai retry delay") || !strncmp(command, "/ai retry delay ", 16)) {
+            gboolean is_count = !strncmp(command, "/ai retry max", 13);
+            const char *arguments = command + (is_count ? 13 : 15);
+            int maximum = is_count ? AID_RETRY_MAX_RETRIES : AID_RETRY_MAX_BASE_DELAY;
+            gint parsed_value;
+            if (aid_retry_parse_value(arguments, maximum, &parsed_value) != 0) {
+                response = command_response("%% Invalid retry %s. Use an integer 0-%d%s.\nAID#",
+                                            is_count ? "count" : "delay", maximum,
+                                            is_count ? "" : " seconds");
+            } else {
+                pthread_mutex_lock(&daemon_context->stats.mutex);
+                if (is_count) daemon_context->retry.max_retries = parsed_value;
+                else daemon_context->retry.delay_sec = parsed_value;
+                pthread_mutex_unlock(&daemon_context->stats.mutex);
+                response = command_response(is_count ? "AI retry max set to %d.\nAID#" :
+                                           "AI retry delay set to %d seconds.\nAID#", parsed_value);
+            }
+        }
     } else if (aid_plugins_is_command(daemon_context, command)) {
         /* Do not enqueue oversized local commands or forward them to AI. */
         const char *arguments = command + strcspn(command, " \t\r\n\v\f");
