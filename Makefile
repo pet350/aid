@@ -68,6 +68,9 @@ WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/w
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
 plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes plugin-dns
+ifeq ($(WITH_LDAP),1)
+plugins: plugin-ldap
+endif
 plugin-weather: plugins/weather/weather.so
 plugins/weather/weather.so: $(WEATHER_SRC) $(WEATHER_HEADERS)
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEATHER_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEATHER_SRC) $(shell pkg-config --libs $(WEATHER_PKGS)) -lm
@@ -133,6 +136,26 @@ test-dns: plugin-dns
 	mkdir -p tests/build
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_DNS_TEST -o tests/build/dns-test.so $(DNS_SRC) $(shell pkg-config --libs json-c)
 	$(PYTHON) tests/test_dns.py tests/build/dns-test.so plugins/dns/dns.so $(DNS_DAEMON)
+# LDAP administration is a separate module; standalone target works even
+# with WITH_LDAP=0 when OpenLDAP development libraries are installed.
+.PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin
+LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ldap_connection.c plugins/ldap/ldap_query.c
+LDAP_PLUGIN_HEADERS = plugins/ldap/ldap_plugin.h include/aid_plugin.h
+plugin-ldap: plugins/ldap/ldap.so
+plugins/ldap/ldap.so: $(LDAP_PLUGIN_SRC) $(LDAP_PLUGIN_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(LDAP_PLUGIN_SRC) -lldap -llber
+install-ldap-plugin: plugin-ldap
+	install -Dm755 plugins/ldap/ldap.so $(DESTDIR)$(PLUGIN_DIR)/ldap.so
+	install -Dm644 plugins/ldap/ldap.conf.example $(DESTDIR)$(PREFIX)/share/aid/ldap-plugin.conf.example
+test-ldap-plugin: plugin-ldap
+	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_plugin.py plugins/ldap/ldap.so $(LDAP_PLUGIN_DAEMON)
+ifeq ($(WITH_PLUGINS),1)
+LDAP_PLUGIN_DAEMON = ./$(TARGET)
+test-ldap-plugin: $(TARGET) $(KEYGEN)
+endif
+ifeq ($(WITH_LDAP),1)
+test: test-ldap-plugin
+endif
 plugins/example/example.so: plugins/example/example.c include/aid_plugin.h
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o $@ $<
 install-example-plugin: plugins/example/example.so
@@ -181,7 +204,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk
 clean:
 	rm -rf tests/build
 	rm -f $(BUILD_CONFIG) $(BUILD_CONFIG).tmp
-	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so plugins/dns/dns.so
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so plugins/dns/dns.so plugins/ldap/ldap.so
 	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid

@@ -5,6 +5,10 @@ It is idle until requested and never performs directory network operations in
 the listener loop or an AI worker. LDAP authentication is disabled at runtime
 unless configured. A fully validated integration will become 0.5.0.
 
+The separate [ldap.so administration plugin](plugins/ldap/README.md) can
+inherit this lookup configuration or use an independent directory. It does
+not share the authentication worker or perform writes in version 0.1.0.
+
 ## Build
 
 On OpenSUSE install OpenLDAP development headers and libraries (normally

@@ -20,6 +20,28 @@
  * For a dual-purpose operation, manual input remains CLI text; AI input
  * is a serialized JSON object. An AI-only operation is also valid. */
 #define AID_PLUGIN_AI_JSON_INPUT (1u << 3)
+/* Manual, privileged commands limited to local UNIX stream sessions. */
+#define AID_PLUGIN_LOCAL_ONLY    (1u << 4)
+
+/* Optional startup hook; the descriptor layout and ABI 1 remain unchanged.
+ * Host and referenced strings are borrowed for the duration of initialization
+ * only. Copy needed values into plugin-owned state; never log credentials. */
+#define AID_PLUGIN_HOST_INIT "aid_plugin_initialize_with_host"
+typedef struct {
+    const char *server_uri;
+    const char *base_dn;
+    const char *lookup_bind_dn;
+    const char *lookup_password;
+    const char *ca_file;
+    int timeout_seconds;
+    int user_scope;
+} AIDPluginSystemLdap;
+
+typedef struct {
+    uint32_t struct_size;
+    const AIDPluginSystemLdap *system_ldap; /* NULL if unavailable/disabled */
+} AIDPluginHost;
+typedef int (*AIDPluginHostInitialize)(void **plugin_state, const AIDPluginHost *host);
 
 typedef struct {
     uint32_t struct_size;

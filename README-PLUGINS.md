@@ -1,9 +1,10 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev6 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-plugin-dev7 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
-[recipes setup](plugins/recipes/README.md), and [DNS setup](plugins/dns/README.md).
+[recipes setup](plugins/recipes/README.md), [DNS setup](plugins/dns/README.md),
+and [LDAP administration setup](plugins/ldap/README.md).
 Existing plugin ABI remains unchanged.
 
 ## DaemonContext ownership (dev3a)
@@ -42,7 +43,7 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The example, weather, maps, calculator, recipes and DNS .so files are NOT installed by ordinary make install. See
+build and install. The example, weather, maps, calculator, recipes, DNS and LDAP .so files are NOT installed by ordinary make install. See
 [weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
@@ -182,6 +183,16 @@ parameter schema, callback and flags. Modules can register zero operations.
 An AIDPluginIO instance carries one call's session ID, privilege state,
 arguments and caller-owned response buffer. Plugins do not access the
 daemon's private structures or provider credentials through the SDK.
+
+Dev7 adds an optional exported `aid_plugin_initialize_with_host` startup hook
+that replaces the ordinary initialize callback when present. It receives a
+size-tagged AIDPluginHost with a borrowed read-only system LDAP lookup
+configuration (NULL when disabled/not compiled). Trusted opting-in modules
+must copy required values during startup and never log credentials. Host
+and descriptor layout are independent; ABI 1 descriptors/IO are unchanged.
+The AID_PLUGIN_LOCAL_ONLY operation flag requires both manual and privileged
+flags, rejects AI metadata, and is enforced by the daemon on UNIX sessions.
+Older daemons reject the new flag rather than permitting the command.
 
 The registry mutex protects enable state and active-call counters.
 The session mutex protects session state and authorization. No plugin callback
@@ -379,8 +390,10 @@ provider support and UNIX/serial tests still need target-system verification.
 9. [DNS](plugins/dns/README.md): 0.5.1-plugin-dev6; read-only record lookups,
    IPv4/IPv6 reverse DNS, SRV, TTLs, response codes and bounded UDP/TCP
    transport with automatic AI dispatch.
-10. LDAP: separate, authorized read-only directory queries; keep authentication
-    in the core LDAP worker.
+10. [LDAP administration](plugins/ldap/README.md): 0.5.1-plugin-dev7; separate
+    privileged local read-only directory queries, system or independent
+    config, schema discovery. Keep authentication in the core LDAP worker.
+    Staged writes, explicit confirmation and schema updates are next.
 11. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 

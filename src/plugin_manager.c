@@ -85,7 +85,12 @@ static gboolean valid_descriptor(DaemonContext *dc,
             !operation->execute ||
             !(operation->flags & (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_AI_CALLABLE)) ||
             (operation->flags & ~(AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED |
-                                 AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT)) ||
+                                 AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT |
+                                 AID_PLUGIN_LOCAL_ONLY)) ||
+            ((operation->flags & AID_PLUGIN_LOCAL_ONLY) &&
+             ((operation->flags & (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED)) !=
+              (AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED) ||
+              (operation->flags & AID_PLUGIN_AI_CALLABLE))) ||
             ((operation->flags & AID_PLUGIN_AI_JSON_INPUT) &&
              (!(operation->flags & AID_PLUGIN_AI_CALLABLE) || !operation->parameters_json)) ||
             (operation->parameters_json &&
@@ -163,7 +168,36 @@ static void load_plugin(DaemonContext *dc, int directory_fd, const char *filenam
     }
 
     void *plugin_state = NULL;
-    if (descriptor->initialize && descriptor->initialize(&plugin_state) != 0) {
+    /* Optional host-aware startup. Old ABI 1 modules need no changes. */
+    dlerror();
+    void *host_address = dlsym(library_handle, AID_PLUGIN_HOST_INIT);
+    const char *host_error = dlerror();
+    AIDPluginHostInitialize host_initialize = NULL;
+    _Static_assert(sizeof(host_initialize) == sizeof(host_address),
+                   "unsupported function pointer representation");
+    if (!host_error)
+        memcpy(&host_initialize, &host_address, sizeof(host_address));
+    int initialized = 0;
+    if (host_initialize) {
+        AIDPluginHost host = {.struct_size = sizeof(host)};
+#ifdef WITH_LDAP
+        const AIDPluginSystemLdap system_ldap = {
+            .server_uri = dc->ldap.config.server_uri,
+            .base_dn = dc->ldap.config.base_dn,
+            .lookup_bind_dn = dc->ldap.config.lookup_bind_dn,
+            .lookup_password = dc->ldap.config.lookup_password,
+            .ca_file = dc->ldap.config.ca_file,
+            .timeout_seconds = dc->ldap.config.timeout_seconds,
+            .user_scope = dc->ldap.config.user_scope
+        };
+        if (dc->ldap.enabled)
+            host.system_ldap = &system_ldap;
+#endif
+        initialized = host_initialize(&plugin_state, &host);
+    } else if (descriptor->initialize) {
+        initialized = descriptor->initialize(&plugin_state);
+    }
+    if (initialized != 0) {
         AID_WARN(dc, "PLUGIN", "'%s' initialization failed", filename);
         goto reject;
     }
@@ -485,6 +519,7 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
     gboolean privileged = privileged_at_enqueue &&
                           session->privilege_level == AID_PRIVILEGE_ENABLE;
     uint64_t session_id = session->session_id;
+    gboolean local_session = session->transport_type == AID_IO_UNIX;
     pthread_mutex_unlock(&session->mutex);
 
     AidPlugin *plugin = NULL;
@@ -499,6 +534,8 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
         error = "% Plugin operation is not user-callable.";
     else if ((operation->flags & AID_PLUGIN_PRIVILEGED) && !privileged)
         error = "% Insufficient privilege. Enter enable mode first.";
+    else if ((operation->flags & AID_PLUGIN_LOCAL_ONLY) && !local_session)
+        error = "% Plugin requires a local UNIX socket session.";
     if (error) {
         pthread_mutex_unlock(&dc->plugins.mutex);
         return strdup(error);
@@ -538,7 +575,7 @@ char *aid_plugins_execute_ai(DaemonContext *dc, AidSession *session,
     const uint32_t required_flags = AID_PLUGIN_AI_CALLABLE | AID_PLUGIN_AI_JSON_INPUT;
     if (!dc->plugins.ai_tools_enabled || !operation || operation != requested_operation ||
         !plugin->enabled || (operation->flags & required_flags) != required_flags ||
-        (operation->flags & AID_PLUGIN_PRIVILEGED)) {
+        (operation->flags & (AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_ONLY))) {
         pthread_mutex_unlock(&dc->plugins.mutex);
         return strdup("% AI tool is unavailable or unauthorized.");
     }

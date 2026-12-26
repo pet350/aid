@@ -23,7 +23,7 @@
 #include "plugin_manager.h"
 #include "ldap_auth.h"
 
-const char *const AID_VERSION = "0.5.1-plugin-dev6";
+const char *const AID_VERSION = "0.5.1-plugin-dev7";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)

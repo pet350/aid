@@ -1,0 +1,167 @@
+# LDAP administration plugin 0.1.0
+
+AID 0.5.1-plugin-dev7 adds a native, optional, **read-only** directory
+administration module for Samba AD / Active Directory and OpenLDAP.
+It is separate from the existing [LDAP authentication worker](../../README-LDAP.md).
+There are no additional resident worker threads and no external AI calls.
+The module binds on demand on the current session worker and releases the
+connection when the request ends.
+
+## Build and install
+
+Use the OpenLDAP development package (openldap2-devel on SUSE; libldap2-dev
+or libldap-dev on Debian-based distributions) already needed for AID's
+LDAP authentication. The module itself only links libldap and liblber.
+
+    make -j$(nproc) PREFIX=/usr
+    make PREFIX=/usr plugin-ldap
+    make PREFIX=/usr PYTHON=python3.11 test-ldap-plugin
+
+The daemon binary must also be upgraded for the optional host configuration
+hook and local-only command flag. Existing ABI 1 plugins need no changes.
+Stop the daemon before replacing a loaded shared library. Use the same
+PREFIX and PLUGIN_DIR as the installed service:
+
+    systemctl stop aid
+    make PREFIX=/usr install
+    make PREFIX=/usr install-ldap-plugin
+    systemctl start aid
+
+Back up any locally customized service file/configuration before installing.
+The general install target does not install ldap.so; installation is explicit.
+The separate `plugin-ldap` target can build even with WITH_LDAP=0 when the
+development libraries are available, and independent mode works without
+compiled-in daemon LDAP authentication. The aggregate `plugins` target skips
+ldap.so when WITH_LDAP=0 to avoid requiring these libraries for embedded builds.
+
+## Configuration
+
+The default is `USE_SYSTEM_LDAP=Yes`. If the daemon's [ldap] section is
+enabled and working, no additional configuration file or password is
+necessary. At initialization the plugin copies only its required connection
+settings (server URI, base DN, read-only lookup DN/password, CA, timeout and
+user search scope) from the daemon. It does **not** share a connection with
+the authentication worker. It does not inherit the user/group OU restrictions:
+search is based at the configured base DN, so directory ACLs are essential.
+
+If the daemon's LDAP subsystem is disabled or unavailable, the plugin will
+not initialize in system mode. It never silently switches servers or binds
+anonymously.
+
+For customization, the example is installed under
+`/usr/share/aid/ldap-plugin.conf.example`. Copy it to
+`/etc/aid/plugins/ldap.conf` with private permissions:
+
+    install -d -m 700 /etc/aid/plugins
+    install -m 600 /usr/share/aid/ldap-plugin.conf.example /etc/aid/plugins/ldap.conf
+
+In system mode, the only additional supported key is max_search_results (1–100).
+
+    USE_SYSTEM_LDAP=Yes
+    max_search_results=25
+
+For a separate directory, explicitly select independent mode:
+
+    USE_SYSTEM_LDAP=No
+    server_uri=ldap://directory.example.org:389/
+    base_dn=DC=example,DC=org
+    lookup_bind_dn=CN=aid-lookup,OU=Services,DC=example,DC=org
+    ca_file=/etc/aid/directory-ca.pem
+    timeout_seconds=5
+    search_scope=sub
+    max_search_results=25
+
+Supply its read-only bind password through a root-only systemd EnvironmentFile
+with AID_LDAP_PLUGIN_PASSWORD or through lookup_password in the private config.
+The environment value wins in independent mode. Do not use the daemon's
+authentication password variable for the independent plugin. Do not put
+credentials on the command line or in Git. File values are literal after
+trimming outer whitespace; do not quote DNs or names. Use the environment
+for passwords containing leading/trailing whitespace.
+
+The config path can be overridden using an absolute AID_LDAP_PLUGIN_CONFIG
+environment value. Files must be regular, non-symlink, daemon/root-owned,
+mode 0600/0400 (no group or world access), and no larger than 16 KiB;
+keep parent directories trusted. Invalid, duplicate or unknown keys
+reject the plugin. System mode rejects independent credentials or server
+options. Configuration changes require a restart.
+
+`ldap://` always negotiates StartTLS, and `ldaps://` always uses TLS.
+Certificate verification is mandatory (configured CA or system trust).
+Referrals and alias dereferencing are disabled. No plaintext fallback,
+anonymous bind, arbitrary per-request server override or password prompts
+are allowed. Use delegated, read-only directory ACLs, not a domain administrator
+or schema administrator as the lookup bind account.
+
+The timeout is per LDAP operation (1–15 seconds), not an aggregate request
+deadline. Searches limit returned entry count, and responses are capped by
+AID's 8 KiB plugin output buffer. libldap may still allocate a large server
+response (for example, a large schema or group); query a trusted directory
+and narrow filters. No LDAP bind password or raw directory diagnostic is
+printed by the plugin. Directory values use escaped control/non-ASCII
+bytes to protect terminal display.
+
+## Commands
+
+For directory administration, SSH to Jakku and use the native text
+client on its local UNIX socket:
+
+    aid-text-client --socket /run/aid/aid.sock --timeout 60
+
+    AID> /enable
+    Username: ...
+    Password:
+    AID# /plugins info ldap
+    AID# /ldap --help
+    AID# /ldap status
+    AID# /ldap rootdse
+    AID# /ldap search (sAMAccountName=pete)
+    AID# /ldap tree
+    AID# /ldap tree OU=GigaWeston,DC=gigaware,DC=lan
+    AID# /ldap get CN=pete,OU=Users,OU=GigaWeston,DC=gigaware,DC=lan
+    AID# /ldap schema
+    AID# /ldap schema sAMAccountName
+
+Use actual DNs from your directory. The status command is local config
+information, not a health probe; rootdse is the first network probe.
+Search accepts a complete LDAP filter and returns matching DNs, using
+the inherited user scope or independently configured search_scope.
+Tree lists one level of children; get uses base-object scope and returns
+a curated attribute list (names, object classes, membership and common
+contact fields), not all attributes or password material. Tree/get DNs
+must have the configured base suffix; parsed attribute names are compared
+case-insensitively, but suffix values must match exactly. Use the configured
+base DN spelling. Directory ACLs are the actual data-access boundary, not
+the suffix check.
+
+Schema discovery reads RootDSE, then uses the advertised schemaNamingContext
+for AD-compatible directories or subschemaSubentry for OpenLDAP-like servers.
+Supply an LDAP display name for an exact AD class/attribute query or a
+case-insensitive substring match against OpenLDAP schema definitions.
+Names are limited to 128 letters/digits/dot/hyphen/underscore. Large output
+is truncated with a clear indication; use a specific schema name. All
+operations return directory data, not synthesized AI answers.
+
+The plugin is manual-only and privileged. The daemon rejects invocation
+on UDP and serial even in AID# mode. The client must use a trusted local
+UNIX socket (or SSH to one) and authenticate with /enable; keep socket
+permissions restrictive. Directory query results are not included in AI
+tool schemas or chat history. Do not paste confidential output into AI chat.
+
+## Verification and future roadmap
+
+`make test-ldap-plugin` uses libldap and disposable loopback TLS directory
+fixtures, plus the real daemon for privilege/transport checks when native
+plugins are compiled in. Tests cover both config modes, verified StartTLS and
+LDAPS, CA refusal, failed binds, bounded output, schema discovery, concurrent
+worker-local calls, no write operations, and secret-free diagnostics.
+The UNIX end-to-end test is skipped only when AF_UNIX is unavailable or
+explicitly disabled for the testing environment. Test actual Samba/OpenLDAP
+schemas and delegated ACLs on a development directory before production use.
+
+0.1.0 contains no record or schema write API and no AI dispatch. Later releases
+will introduce staged add/modify/delete/rename and LDIF import, then schema
+administration. A pending change must be reviewed and explicitly confirmed
+by the human in the same authorized session; automatic AI calls will never
+confirm changes. Write credentials, authorization, expiry and audit will be
+implemented and tested before write support is enabled.

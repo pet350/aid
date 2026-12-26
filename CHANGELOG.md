@@ -1,3 +1,17 @@
+## 0.5.1-plugin-dev7 (development checkpoint)
+
+- Add optional ldap.so 0.1.0: privileged local UNIX directory searches,
+  selected attributes, one-level tree, RootDSE and AD/OpenLDAP schema discovery.
+- USE_SYSTEM_LDAP=Yes inherits the enabled daemon LDAP lookup configuration;
+  No uses an owner-only plugin config and independent read-only bind.
+  Verified TLS, no referrals/alias dereference, bounded entry/output limits,
+  worker-local connections; no AI dispatch or record/schema write APIs.
+- Preserve ABI 1 descriptor/IO layouts with an optional host-init symbol
+  and local-only manual privileged operation flag. Existing modules need
+  no rebuild. Add independent build/install/test targets and TLS fixtures.
+- Future checkpoints add staged record and schema writes with explicit,
+  session-bound human confirmation, separate write authorization and auditing.
+
 ## 0.5.1-plugin-dev6 (development checkpoint)
 
 - Text client 0.1.4: append local color and exit command reference to /help

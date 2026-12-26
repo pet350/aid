@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev6 — DNS development checkpoint
+# AID 0.5.1-plugin-dev7 — LDAP administration development checkpoint
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -20,6 +20,11 @@ adds read-only A, AAAA, PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA records
 using /dns or automatic AI tools and the daemon host's configured resolver.
 It requires no API key or extra runtime library; use trusted clients and
 consider internal DNS disclosure before enabling automatic tools.
+The optional [LDAP administration module](plugins/ldap/README.md) adds
+privileged local UNIX directory search, record viewing, tree, RootDSE and
+schema discovery. USE_SYSTEM_LDAP=Yes inherits the existing lookup settings;
+No selects an independent verified-TLS directory. This version is read-only
+and manual-only; no directory writes or AI access.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication
