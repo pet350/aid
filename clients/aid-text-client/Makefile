@@ -5,7 +5,7 @@ PYTHON ?= python3
 
 TARGET = aid-text-client
 VERSION = $(shell cat VERSION)
-OBJ = src/main.o src/colors.o src/transport.o src/auth.o src/crypto.o src/line_editor.o src/memory.o src/memory_file.o src/conversation.o src/memory_protocol.o
+OBJ = src/main.o src/colors.o src/transport.o src/auth.o src/crypto.o src/line_editor.o src/memory.o src/memory_file.o src/memory_crypto.o src/conversation.o src/memory_protocol.o
 DEP = $(OBJ:.o=.d)
 
 CFLAGS ?= -O2

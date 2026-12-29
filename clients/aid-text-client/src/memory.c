@@ -16,6 +16,7 @@ void aid_client_memory_init(AppContext *app)
     app->memory.max_bytes = 4U * 1024U * 1024U;
     app->memory.context_bytes = AID_MEMORY_CONTEXT_MAX;
     app->memory.facts.next_id = 1;
+    app->memory.storage.lock_fd = -1;
 }
 
 int aid_client_memory_negotiate(AppContext *app)
@@ -215,14 +216,32 @@ static void memory_status(AppContext *app)
            (unsigned long long)app->memory.history.skipped,
            app->memory.summary.text ? strlen(app->memory.summary.text) : 0, AID_CLIENT_SUMMARY_MAX,
            app->memory.summary.automatic ? "on" : "off", app->memory.facts.count, AID_FACT_MAX,
-           app->memory.file_path ? "explicit plaintext file" : "RAM only");
+           app->memory.storage.file_path ? "AES-256-GCM encrypted file" : "RAM only");
+    if (app->memory.storage.file_path)
+        printf("Conversation UUID: %s\nTitle: %s\n", app->memory.storage.uuid, app->memory.storage.title);
 }
 
 int aid_client_memory_command(AppContext *app, const char *command)
 {
     if (strcmp(command, "/memory") && strncmp(command, "/memory ", 8)) return 0;
     if (!strcmp(command, "/memory") || !strcmp(command, "/memory status")) memory_status(app);
-    else if (!strcmp(command, "/memory summary")) {
+    else if (!strcmp(command, "/memory uuid")) {
+        if (app->memory.storage.file_path)
+            printf("Conversation UUID: %s\nTitle: %s\n", app->memory.storage.uuid, app->memory.storage.title);
+        else puts("No persistent conversation selected.");
+    } else if (!strncmp(command, "/memory name ", 13)) {
+        if (!app->memory.storage.file_path || !app->memory.enabled || app->session.privileged)
+            puts("Select persistent memory in user mode first.");
+        else if (!aid_client_memory_title_valid(command + 13))
+            puts("Title must contain 1-128 printable ASCII characters.");
+        else {
+            snprintf(app->memory.storage.title, sizeof(app->memory.storage.title), "%s", command + 13);
+            puts("Conversation title set; save to persist.");
+        }
+    } else if (!strcmp(command, "/memory list")) {
+        if (app->session.privileged || aid_client_memory_list(app))
+            puts("Use --memory-dir in user mode to list saved conversations.");
+    } else if (!strcmp(command, "/memory summary")) {
         safe_print(app->memory.summary.text ? app->memory.summary.text : "No conversation summary yet.", AID_CLIENT_SUMMARY_MAX);
     } else if (!strcmp(command, "/memory summarize")) {
         if (compact_memory(app, true)) return -1;
@@ -272,24 +291,31 @@ int aid_client_memory_command(AppContext *app, const char *command)
     } else if (!strcmp(command, "/memory clear")) {
         // Clear both layers, so the next normal request cannot restore old context.
         aid_client_memory_clear(app);
-        if (app->memory.file_path && aid_client_memory_save(app))
+        if (app->memory.storage.file_path && aid_client_memory_save(app))
             aid_color_error(app, "Could not clear saved memory file.");
         char *response = aid_exchange(app, "/session memory clear");
         if (!response) return -1;
         aid_display_response(app, response, true);
         free(response);
-    } else if (!strcmp(command, "/memory save") || !strcmp(command, "/memory load")) {
-        if (!app->memory.file_path) aid_color_error(app, "Start with --memory-file PATH to enable persistence.");
-        else if (app->session.privileged) aid_color_error(app, "Return to user mode first.");
+    } else if (!strcmp(command, "/memory save") || !strcmp(command, "/memory load") || !strcmp(command, "/memory restore")) {
+        if (!app->memory.storage.file_path) aid_color_error(app, "Start with --memory-file PATH or --memory-dir DIR to enable persistence.");
+        else if (app->session.privileged || !app->memory.enabled || !app->memory.negotiated) aid_color_error(app, "Enable negotiated memory in user mode first.");
         else if (!strcmp(command, "/memory save")) {
             if (aid_client_memory_save(app)) aid_color_error(app, "Memory save failed.");
             else puts("Memory saved.");
         } else {
             if (aid_client_memory_load(app, false)) aid_color_error(app, "Memory load failed; memory unchanged.");
-            else puts("Memory loaded.");
+            else {
+                // Restoring a snapshot must not leave later turns in the daemon's
+                // fallback history if the client subsequently disables memory.
+                char *response = aid_exchange(app, "/session memory clear");
+                if (!response) return -1;
+                free(response);
+                puts("Memory loaded.");
+            }
         }
     } else {
-        puts("Usage: /memory [status|on|off|clear|save|load|summary|summarize|facts|remember TEXT|forget ID|search TEXT]");
+        puts("Usage: /memory [status|on|off|clear|save|restore|uuid|name NAME|list|summary|summarize|facts|remember TEXT|forget ID|search TEXT]");
     }
     return 1;
 }
@@ -364,4 +390,5 @@ char *aid_client_memory_exchange(AppContext *app, const char *request)
 void aid_client_memory_shutdown(AppContext *app)
 {
     aid_client_memory_clear(app);
+    aid_client_memory_storage_close(app);
 }

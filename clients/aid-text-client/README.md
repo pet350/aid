@@ -1,4 +1,4 @@
-# AID Text Client 0.1.6
+# AID Text Client 0.1.7
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -95,14 +95,15 @@ For persistence across clean exits and reconnects:
     aid-text-client --host aid.example.org --port 5556 --encrypt \
         --memory-file "$HOME/aid-chat.memory"
 
-This option enables extended memory, loads an existing file and saves on a
-successful clean exit. The file is a bounded private transcript (mode
-0600, no symbolic links or hard links), saved using atomic replacement.
-It is **not encrypted at rest**. Use a separate file for each conversation
-or server, and do not place it in a public/shared directory or commit it
-to Git. On Android use Termux's private home directory, not shared storage.
-Ordinary chat may contain personal data and is sent to the configured AI
-provider; never type passwords or other secrets into chat.
+This option enables extended memory, loads an existing encrypted file and
+saves on a successful clean exit. Since 0.1.7 all newly saved conversation
+files are encrypted with AES-256-GCM via OpenSSL, including their title,
+UUID, summary, remembered facts and raw turns. Each file is mode 0600
+(no symbolic links or hard links) and is saved using atomic replacement.
+No plaintext temporary file is written. Use a private directory, not
+Android shared storage, and do not commit chat files to Git. Ordinary
+chat may still be sent to the configured AI provider; never type passwords
+or other secrets into ordinary chat.
 
 | Local command | Purpose |
 | --- | --- |
@@ -110,8 +111,11 @@ provider; never type passwords or other secrets into chat.
 | /memory on | Enable extended memory |
 | /memory off | Disable and clear local RAM only; leave any saved file intact |
 | /memory clear | Clear local memory, configured saved file and current daemon session |
-| /memory save | Save now (requires --memory-file) |
-| /memory load | Reload the configured file (requires --memory-file) |
+| /memory save | Save encrypted conversation now |
+| /memory restore, /memory load | Reload the selected saved conversation |
+| /memory uuid | Show conversation UUID and title |
+| /memory name NAME | Change the conversation title (save to persist) |
+| /memory list | List encrypted conversations in --memory-dir |
 
 `/session memory` reports daemon history separately;
 `/session memory clear` clears only that current daemon session.
@@ -169,13 +173,82 @@ uses simple words. Summary generation never happens in privileged mode;
 the separate protocol is only accepted over encrypted UDP or local UNIX
 in user mode. AID1 itself still lacks integrity/replay protection.
 
-The explicit private file now supports format 2 with summaries, fact IDs
-and raw turns. Version 1 files load unchanged, and a raw-only file remains
-format 1. An older 0.1.5 client cannot open format 2 files; back up important
-files before upgrading or downgrading. The format remains plaintext at rest.
 With the default summary switch off, explicit facts and keyword recall
 still work without extra AI calls. Saving summaries and facts uses the
-same optional --memory-file mechanism as raw history.
+same optional encrypted storage as raw history.
+
+### Named, encrypted conversations (0.1.7)
+
+Create a new conversation in an owner-only directory (created mode 0700 if
+absent). Every new conversation gets a random version-4 UUID; the filename
+is the UUID followed by `.aidmem`. Its title is encrypted, not part of the
+filename.
+
+```sh
+aid-text-client --host aid.example.org --port 5556 --encrypt \
+    --memory-dir "$HOME/.aid-conversations" --conversation-name "Inventory notes"
+```
+
+The client prompts for a separate **memory passphrase**, with confirmation
+when creating a file or explicitly migrating a legacy file. It never uses
+the UDP master key implicitly. Choose a strong unique passphrase, and keep
+it somewhere safe: there is no password reset or recovery key. Set
+`AID_MEMORY_KEY` for unattended tests or scripting instead of the prompt
+(environment variables can be visible to other sufficiently privileged
+processes); do not put the passphrase in command-line arguments. The
+transport still uses its own existing key settings.
+
+List saved conversations without contacting the daemon (up to 32 matching
+UUID files per invocation; file titles are read only after authentication):
+
+```sh
+aid-text-client --memory-dir "$HOME/.aid-conversations" --memory-list
+```
+
+Copy a UUID from the list and restore:
+
+```sh
+aid-text-client --host aid.example.org --port 5556 --encrypt \
+    --memory-dir "$HOME/.aid-conversations" --conversation UUID_FROM_LIST
+```
+
+The client also displays the UUID/title at startup and supports `/memory
+uuid`, `/memory name NEW TITLE`, `/memory save`, `/memory restore`, and
+`/memory list`. To switch to another conversation, save/quit and restart
+with its UUID. Different conversations have independent facts, summary and
+raw turns. A restored client is a new unauthenticated daemon session;
+privileges and LDAP passwords are never part of a memory file. The saved
+conversation is independent of the UDP source port. A persistent owner-only
+`.lock` sidecar provides advisory exclusive access across cooperating local
+clients; do not remove it while a client is running.
+
+The v3 envelope uses AES-256-GCM with a fresh 16-byte random salt,
+12-byte random nonce and 16-byte authentication tag on every save.
+PBKDF2-HMAC-SHA256 (600,000 iterations) derives a separate 256-bit key from
+the memory passphrase. The versioned header is authenticated and the entire
+payload is verified before parsing. This is local file encryption, **not**
+an upgrade to the legacy AID1 transport. The UUID filename, file size and
+timestamps remain visible; plaintext can still exist in the running
+client's memory, terminal scrollback, swap, or copies of earlier files.
+The bounded save/load buffer is allocated temporarily on the client, never
+on the daemon. File encryption adds no AI calls and no new dependencies.
+Store within your private home directory; advisory locks do not coordinate
+copies on different devices.
+
+**Migrating legacy memory:** back up old owner-only v1/v2 plaintext files
+securely before conversion. Ordinary load refuses plaintext rather than
+silently accepting a downgrade. To explicitly migrate a trusted file:
+
+```sh
+aid-text-client --host aid.example.org --port 5556 --encrypt \
+    --memory-file "$HOME/aid-chat.memory" --memory-import-legacy
+```
+
+Save or exit successfully to replace that file with encrypted v3. Remove the
+migration switch thereafter. A failed authentication, import, or interrupted
+network exchange does not overwrite the existing saved file on exit.
+Backup copies of legacy files remain plaintext; protect or remove them
+as appropriate. Earlier clients cannot read v3 files.
 
 ## LDAP authentication
 

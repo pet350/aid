@@ -67,6 +67,18 @@ typedef struct {
     size_t count, next_id;
 } ClientFacts;
 
+#define AID_MEMORY_UUID_SIZE 37
+#define AID_MEMORY_TITLE_MAX 128
+#define AID_MEMORY_PASSWORD_MAX 1024
+typedef struct {
+    const char *file_path, *directory, *requested_uuid, *requested_title;
+    char *owned_path;
+    char uuid[AID_MEMORY_UUID_SIZE], title[AID_MEMORY_TITLE_MAX + 1];
+    char password[AID_MEMORY_PASSWORD_MAX + 1];
+    int lock_fd;
+    bool import_legacy, list_only;
+} ClientMemoryStorage;
+
 typedef struct {
     AidConversation history;
     struct {
@@ -77,7 +89,7 @@ typedef struct {
     ClientFacts facts;
     size_t max_turns, max_bytes, context_bytes;
     bool enabled, negotiated;
-    const char *file_path; /* Explicit opt-in; plaintext owner-only file. */
+    ClientMemoryStorage storage;
 } ClientMemory;
 
 typedef struct AppContext {

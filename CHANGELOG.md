@@ -1,3 +1,19 @@
+## 0.5.1-memory-dev3 (encrypted persistent conversations)
+
+- Text client 0.1.7: AES-256-GCM authenticated persistence using existing
+  OpenSSL; fresh salt and nonce for every save, PBKDF2-HMAC-SHA256 with
+  600,000 iterations, independent hidden memory passphrase or
+  AID_MEMORY_KEY. Verify authentication before parsing, no plaintext
+  temporary files. No changes to UDP wire encryption or daemon limits.
+- UUIDv4 conversation identity, encrypted title, private UUID file directory,
+  offline listing, /memory uuid, name, list, save and restore. Separate
+  per-file advisory lock and atomic owner-only file replacement.
+- Explicit migration from trusted v1/v2 plaintext memory; default refusal
+  of legacy plaintext and no plaintext saves. Incompatible with older
+  clients; back up before migrating.
+- Test wrong keys, tampering, permissions, lock contention, legacy migration,
+  metadata/UUID mismatch, distinct conversations and persistence regression.
+
 ## 0.5.1-memory-dev2 (working conversation memory)
 
 - Add default-off bounded daemon summaries with configurable threshold and

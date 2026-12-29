@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Exercise real daemon and text client against a local provider, no API key needed."""
 import base64
+import fcntl
+import re
+import uuid
+import pty
+import select
 import json
 import os
 from pathlib import Path
@@ -17,6 +22,8 @@ DAEMON = str(Path(sys.argv[1]).resolve())
 CLIENT = str(Path(sys.argv[2]).resolve())
 KEYGEN = str(Path(DAEMON).with_name("aid-keygen"))
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("AID_")}
+FILE_ENV = dict(ENV, AID_MEMORY_KEY="fixture-only-storage-passphrase")
+ENCRYPTED_MAGIC = b"AID-MEMORY-ENC 3\n"
 PROMPTS = []
 KEY = "local-test-key"
 SUMMARY_STARTED = threading.Event()
@@ -184,20 +191,55 @@ encryption=true
             saved = Path(temp) / "chat.memory"
             options = [CLIENT, "--host", "127.0.0.1", "--port", str(encrypted),
                        "--encrypt", "--key", KEY, "--memory-file", str(saved), "--no-color", "--timeout", "5"]
-            def run_client(lines):
-                return subprocess.run(options, input=lines, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                      universal_newlines=True, env=ENV, timeout=30)
-            assert run_client("persistent-car-fact\n/quit\n").returncode == 0
+            def run_client(lines, extra=(), environment=FILE_ENV):
+                return subprocess.run(options + list(extra), input=lines, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      universal_newlines=True, env=environment, timeout=30)
+            initial = run_client("persistent-inventory-fact\n/memory uuid\n/quit\n")
+            assert initial.returncode == 0, initial.stderr
+            conversation_uuid = re.search(r"Conversation UUID: ([0-9a-f-]+)", initial.stdout).group(1)
+            assert uuid.UUID(conversation_uuid).version == 4
             assert (saved.stat().st_mode & 0o777) == 0o600
-            assert run_client("remember the fact?\n/quit\n").returncode == 0
-            assert "persistent-car-fact" in PROMPTS[-1]
+            original = saved.read_bytes()
+            assert original.startswith(ENCRYPTED_MAGIC) and b"persistent-inventory-fact" not in original
+            result = run_client("remember the fact?\n/memory uuid\n/quit\n")
+            assert result.returncode == 0 and conversation_uuid in result.stdout
+            assert "persistent-inventory-fact" in PROMPTS[-1]
+            assert saved.read_bytes() != original  # new salt/nonce
+            original = saved.read_bytes()
+            assert run_client("/quit\n", environment=dict(FILE_ENV, AID_MEMORY_KEY="wrong-key")).returncode != 0
+            assert saved.read_bytes() == original
+            # Authenticated envelope: magic, salt, nonce, ciphertext and tag.
+            for offset in (0, len(ENCRYPTED_MAGIC), len(ENCRYPTED_MAGIC) + 16, len(ENCRYPTED_MAGIC) + 28, len(original) - 1):
+                corrupt = bytearray(original)
+                corrupt[offset] ^= 1
+                saved.write_bytes(corrupt)
+                assert run_client("/quit\n").returncode != 0, offset
+                assert saved.read_bytes() == corrupt
+            saved.write_bytes(original)
+            with open(str(saved) + ".lock", "r+b") as lock:
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                assert run_client("/quit\n").returncode != 0
+                assert saved.read_bytes() == original
+            # Existing v1/v2 plaintext only imports with explicit migration.
+            legacy_turn = b"USER:\nlegacy-fixture\nASSISTANT:\nack\n"
+            for legacy in (b"AID-MEMORY-FILE 1\n" + str(len(legacy_turn)).encode() + b"\n" + legacy_turn,
+                           b"AID-MEMORY-FILE 2\nN 1\nT " + str(len(legacy_turn)).encode() + b"\n" + legacy_turn):
+                saved.write_bytes(legacy)
+                assert run_client("/quit\n").returncode != 0
+                assert saved.read_bytes() == legacy
+                result = run_client("find legacy fixture\n/quit\n", ("--memory-import-legacy",))
+                assert result.returncode == 0, result.stderr
+                assert "legacy-fixture" in PROMPTS[-1]
+                assert saved.read_bytes().startswith(ENCRYPTED_MAGIC) and b"legacy-fixture" not in saved.read_bytes()
             original = saved.read_bytes()
             saved.chmod(0o644)
             assert run_client("/quit\n").returncode != 0
             assert saved.read_bytes() == original
             saved.chmod(0o600)
             assert run_client("/memory clear\n/quit\n").returncode == 0
-            assert saved.read_bytes() == b"AID-MEMORY-FILE 1\n"
+            assert saved.read_bytes().startswith(ENCRYPTED_MAGIC)
+            result = run_client("/memory status\n/quit\n")
+            assert result.returncode == 0 and "Turns: 0/500" in result.stdout
             saved.write_bytes(b"broken memory file")
             assert run_client("/quit\n").returncode != 0
             assert saved.read_bytes() == b"broken memory file"
@@ -272,7 +314,7 @@ encryption=true
                         "--encrypt", "--key", KEY, "--memory-file", str(remembered), "--no-color", "--timeout", "5"]
             def facts_client(lines, extra=()):
                 return subprocess.run(extended + list(extra), input=lines, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, universal_newlines=True, env=ENV, timeout=30)
+                                      stderr=subprocess.PIPE, universal_newlines=True, env=FILE_ENV, timeout=30)
             before = len(PROMPTS)
             result = facts_client("/memory remember Sample inventory label is cobalt\n"
                                   "fixture-label-cobalt\nnext-turn\n/memory summarize\n/memory summary\n"
@@ -284,7 +326,9 @@ encryption=true
             assert "Compact summary: fixture-label-cobalt" in PROMPTS[-1]
             assert "USER:\nfixture-label-cobalt" not in PROMPTS[-1]
             assert len(PROMPTS) == before + 4
-            assert remembered.read_bytes().startswith(b"AID-MEMORY-FILE 2\n")
+            assert remembered.read_bytes().startswith(ENCRYPTED_MAGIC)
+            assert b"Sample inventory label" not in remembered.read_bytes()
+            assert b"Compact summary" not in remembered.read_bytes()
             result = facts_client("/memory facts\n/memory summary\nresume-inventory\n/memory forget 1\n"
                                   "/memory remember Sample container is rectangular\n/quit\n")
             assert result.returncode == 0 and "Remembered fact 2" in result.stdout, result
@@ -296,14 +340,92 @@ encryption=true
             assert facts_client("/quit\n").returncode != 0
             remembered.write_bytes(original)
             assert facts_client("/memory clear\n/quit\n").returncode == 0
-            assert remembered.read_bytes() == b"AID-MEMORY-FILE 1\n"
+            assert remembered.read_bytes().startswith(ENCRYPTED_MAGIC)
+            assert "No matching facts" in facts_client("/memory facts\n/quit\n").stdout
             before = len(PROMPTS)
             result = facts_client("fixture-label-cobalt\nsecond\nthird\nfourth\nfifth\n/memory summary\n/quit\n",
                                   ("--memory-summary", "--memory-turns", "4"))
             assert result.returncode == 0 and "Compact summary: fixture-label-cobalt" in result.stdout, result
             assert len(PROMPTS) == before + 6 and "Compact summary: fixture-label-cobalt" in PROMPTS[-1]
+            # Private UUID directory, offline authenticated listing, and restore isolation.
+            directory = Path(temp) / "conversations"
+            named_options = [CLIENT, "--host", "127.0.0.1", "--port", str(encrypted),
+                             "--encrypt", "--key", KEY, "--memory-dir", str(directory),
+                             "--no-color", "--timeout", "5"]
+            def named_client(lines, extra=(), environment=FILE_ENV):
+                return subprocess.run(named_options + list(extra), input=lines, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, universal_newlines=True, env=environment, timeout=30)
+            first = named_client("first-conversation-marker\n/memory uuid\n/memory save\n/quit\n",
+                                 ("--conversation-name", "Fixture Alpha"))
+            assert first.returncode == 0, first.stderr
+            first_id = re.search(r"Conversation UUID: ([0-9a-f-]+)", first.stdout).group(1)
+            second = named_client("second-conversation-marker\n/memory uuid\n/quit\n",
+                                  ("--conversation-name", "Fixture Beta"))
+            assert second.returncode == 0, second.stderr
+            second_id = re.search(r"Conversation UUID: ([0-9a-f-]+)", second.stdout).group(1)
+            assert first_id != second_id and uuid.UUID(first_id).version == 4
+            first_file = directory / (first_id + ".aidmem")
+            assert (directory.stat().st_mode & 0o777) == 0o700
+            assert (first_file.stat().st_mode & 0o777) == 0o600
+            assert b"Fixture Alpha" not in first_file.read_bytes()
+            listing = subprocess.run([CLIENT, "--memory-dir", str(directory), "--memory-list"],
+                                     env=FILE_ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     universal_newlines=True, timeout=30)
+            assert listing.returncode == 0 and first_id + " | Fixture Alpha" in listing.stdout
+            assert second_id + " | Fixture Beta" in listing.stdout
+            # Interactive storage authentication does not echo the key.
+            # Offline listing must not require an AID transport key or provider.
+            master, slave = pty.openpty()
+            interactive = subprocess.Popen([CLIENT, "--memory-dir", str(directory), "--memory-list", "--no-color"],
+                                           stdin=slave, stdout=slave, stderr=slave, env=ENV)
+            os.close(slave)
+            transcript = bytearray()
+            try:
+                deadline = time.monotonic() + 10
+                while b"Memory passphrase:" not in transcript and time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.2)[0]:
+                        transcript.extend(os.read(master, 4096))
+                assert b"Memory passphrase:" in transcript
+                os.write(master, FILE_ENV["AID_MEMORY_KEY"].encode() + b"\n")
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.2)[0]:
+                        try:
+                            data = os.read(master, 4096)
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        transcript.extend(data)
+                    elif interactive.poll() is not None:
+                        break
+                assert interactive.wait(timeout=5) == 0
+                assert b"Fixture Alpha" in transcript and b"Fixture Beta" in transcript
+                assert FILE_ENV["AID_MEMORY_KEY"].encode() not in transcript
+            finally:
+                os.close(master)
+                if interactive.poll() is None:
+                    interactive.kill()
+                    interactive.wait()
+            result = named_client("recall my marker\n/memory name Fixture Renamed\n/memory save\n"
+                                  "/memory name Temporary title\n/memory restore\n/memory uuid\n/quit\n",
+                                  ("--conversation", first_id))
+            assert result.returncode == 0, result.stderr
+            assert "first-conversation-marker" in PROMPTS[-1] and "second-conversation-marker" not in PROMPTS[-1]
+            assert "Title: Fixture Renamed" in result.stdout and first_id in result.stdout
+            for invalid in ("../escape", str(uuid.uuid4())):
+                assert named_client("/quit\n", ("--conversation", invalid)).returncode != 0
+            swapped_id = str(uuid.uuid4())
+            swapped = directory / (swapped_id + ".aidmem")
+            swapped.write_bytes(first_file.read_bytes())
+            swapped.chmod(0o600)
+            assert named_client("/quit\n", ("--conversation", swapped_id)).returncode != 0
+            directory.chmod(0o755)
+            assert named_client("/quit\n", ("--conversation", first_id)).returncode != 0
+            directory.chmod(0o700)
+            print("Encrypted conversations: AES-GCM, UUID, titles, wrong key, tampering, locks, migration and isolation: PASS")
             print("Memory summaries: default off, runtime policy, compact/clear, isolated sessions, failures and private turns: PASS")
-            print("Client summaries and facts: manual/auto, persistence v2, search, forget, corrupt input, clear: PASS")
+            print("Client summaries and facts: manual/auto, encrypted persistence, search, forget, corrupt input, clear: PASS")
             print("Memory persistence: separate client processes, mode 0600, clear, refuse unsafe permissions and corrupt files: PASS")
             print("Memory daemon: rolling history, isolation, runtime limits, clear, no history auto-chunking, client-context validation and NAT rebind: PASS")
             print("Memory text client: real AID1 negotiation, history beyond daemon limit, no duplicate history, clear: PASS")

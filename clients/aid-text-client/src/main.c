@@ -49,7 +49,10 @@ static const char client_help[] =
     "  /colors mode <auto|always|never>\n"
     "                        Set color mode\n"
     "  /colors --help        Show color command usage\n"
-    "  /memory [status|on|off|clear|save|load]  Manage extended conversation memory\n"
+    "  /memory [status|on|off|clear|save|restore]  Manage extended conversation memory\n"
+    "  /memory uuid          Show conversation UUID and title\n"
+    "  /memory name NAME     Set the encrypted conversation title\n"
+    "  /memory list          List saved conversations in --memory-dir\n"
     "  /memory summary       Show local summary\n"
     "  /memory summarize     Explicitly summarize older turns (one AI call)\n"
     "  /memory remember TEXT Save an explicit fact\n"
@@ -78,7 +81,13 @@ static void print_usage(const char *program_name)
     puts("      --color auto|always|never");
     puts("      --memory          Enable extended conversation memory (encrypted UDP or UNIX)");
     puts("      --memory-summary  Enable opt-in automatic AI summaries (requires server support)");
-    puts("      --memory-file PATH   Load and save an explicit owner-only plaintext chat file");
+    puts("      --memory-file PATH   Load/save an AES-256-GCM encrypted conversation");
+    puts("      --memory-dir DIR     Store UUID-named encrypted conversations in a private directory");
+    puts("      --conversation UUID Restore an existing conversation in --memory-dir");
+    puts("      --conversation-name NAME  Title for a new saved conversation");
+    puts("      --memory-list      List conversations offline (requires --memory-dir)");
+    puts("      --memory-import-legacy  Explicitly migrate a trusted v1/v2 plaintext --memory-file");
+    puts("      Memory passphrase: hidden prompt or AID_MEMORY_KEY; independent of UDP key.");
     puts("      --memory-turns N  Local history turn limit (1-4096)");
     puts("      --memory-bytes N  Local history byte limit (1024-16777216)");
     puts("      --context-bytes N Maximum history bytes sent (0-8192)");
@@ -107,7 +116,8 @@ static int parse_options(AppContext *app, int argc, char **argv)
     enum {
         OPT_ENCRYPT = 1000, OPT_PLAIN, OPT_HELP, OPT_SOCKET, OPT_LEGACY_LDAP,
         OPT_PROMPT_COLOR, OPT_INPUT_COLOR, OPT_OUTPUT_COLOR, OPT_ERROR_COLOR,
-        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE, OPT_MEMORY_SUMMARY
+        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE, OPT_MEMORY_SUMMARY,
+        OPT_MEMORY_DIR, OPT_CONVERSATION, OPT_CONVERSATION_NAME, OPT_MEMORY_LIST, OPT_MEMORY_IMPORT
     };
     static const struct option options[] = {
         {"host", required_argument, NULL, 'h'},
@@ -128,6 +138,11 @@ static int parse_options(AppContext *app, int argc, char **argv)
         {"memory", no_argument, NULL, OPT_MEMORY},
         {"no-memory", no_argument, NULL, OPT_NO_MEMORY},
         {"memory-file", required_argument, NULL, OPT_MEMORY_FILE},
+        {"memory-dir", required_argument, NULL, OPT_MEMORY_DIR},
+        {"conversation", required_argument, NULL, OPT_CONVERSATION},
+        {"conversation-name", required_argument, NULL, OPT_CONVERSATION_NAME},
+        {"memory-list", no_argument, NULL, OPT_MEMORY_LIST},
+        {"memory-import-legacy", no_argument, NULL, OPT_MEMORY_IMPORT},
         {"memory-summary", no_argument, NULL, OPT_MEMORY_SUMMARY},
         {"memory-turns", required_argument, NULL, OPT_MEMORY_TURNS},
         {"memory-bytes", required_argument, NULL, OPT_MEMORY_BYTES},
@@ -165,7 +180,12 @@ static int parse_options(AppContext *app, int argc, char **argv)
         case OPT_COLOR_MODE: color_result = aid_color_mode_set(app, optarg); break;
         case OPT_MEMORY: app->memory.enabled = true; break;
         case OPT_MEMORY_SUMMARY: app->memory.enabled = true; app->memory.summary.automatic = true; break;
-        case OPT_MEMORY_FILE: app->memory.enabled = true; app->memory.file_path = optarg; break;
+        case OPT_MEMORY_FILE: app->memory.enabled = true; app->memory.storage.file_path = optarg; break;
+        case OPT_MEMORY_DIR: app->memory.enabled = true; app->memory.storage.directory = optarg; break;
+        case OPT_CONVERSATION: app->memory.storage.requested_uuid = optarg; break;
+        case OPT_CONVERSATION_NAME: app->memory.storage.requested_title = optarg; break;
+        case OPT_MEMORY_LIST: app->memory.storage.list_only = true; break;
+        case OPT_MEMORY_IMPORT: app->memory.storage.import_legacy = true; break;
         case OPT_NO_MEMORY: app->memory.enabled = false; break;
         case OPT_MEMORY_TURNS: case OPT_MEMORY_BYTES: case OPT_CONTEXT_BYTES:
             if (aid_memory_parse_size(optarg, option == OPT_CONTEXT_BYTES ? 0 :
@@ -188,6 +208,23 @@ static int parse_options(AppContext *app, int argc, char **argv)
     }
     if (optind != argc) {
         aid_color_error(app, "Unexpected positional argument.");
+        return -1;
+    }
+    ClientMemoryStorage *storage = &app->memory.storage;
+    bool persistent = storage->file_path || storage->directory;
+    if ((storage->file_path && (!*storage->file_path || storage->directory)) ||
+        (storage->directory && !*storage->directory) ||
+        (storage->requested_uuid && !storage->directory) ||
+        (storage->requested_title && (!persistent || !aid_client_memory_title_valid(storage->requested_title))) ||
+        (storage->import_legacy && !storage->file_path) ||
+        (storage->list_only && (!storage->directory || storage->requested_uuid || storage->requested_title)) ||
+        (persistent && !app->memory.enabled)) {
+        aid_color_error(app, "Invalid conversation storage options; see --help.");
+        return -1;
+    }
+    if (storage->list_only) return 0; // Offline: no server or transport key needed.
+    if (persistent && !connection->unix_path && !connection->encrypted) {
+        aid_color_error(app, "Saved conversational memory requires encrypted UDP or a local UNIX socket.");
         return -1;
     }
     if (connection->unix_path) {
@@ -231,6 +268,9 @@ static void banner(AppContext *app)
         printf("Server: %s:%s\nTransport: UDP %s\n",
                app->connection.host, app->connection.port,
                app->connection.encrypted ? "encrypted (AID1)" : "plaintext");
+    if (app->memory.storage.file_path)
+        printf("Conversation UUID: %s\nTitle: %s\nStorage: AES-256-GCM\n",
+               app->memory.storage.uuid, app->memory.storage.title);
     puts("Type /help for server and local commands, /colors for colors, /quit to exit.\n");
     if (app->connection.allow_legacy_ldap)
         aid_color_error(app, "Legacy AID1 authentication enabled: use only on an independently protected trusted network.");
@@ -250,11 +290,17 @@ int main(int argc, char **argv)
     if (aid_colors_environment(&app)) return EXIT_FAILURE;
     int option_result = parse_options(&app, argc, argv);
     if (option_result != 0) return option_result > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
-    if (app.memory.enabled && app.memory.file_path && aid_client_memory_load(&app, true)) {
-        aid_color_error(&app, "Cannot load memory file (invalid format, size or permissions).");
+    install_signal_handlers();
+    if (aid_client_memory_storage_open(&app)) {
+        aid_color_error(&app, "Cannot open conversation (wrong passphrase, legacy/corrupt file, unsafe permissions, or already in use). See --help.");
+        aid_client_memory_shutdown(&app);
         return EXIT_FAILURE;
     }
-    install_signal_handlers();
+    if (app.memory.storage.list_only) {
+        int result = aid_client_memory_list(&app);
+        aid_client_memory_shutdown(&app);
+        return result ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
     if (aid_connection_open(&app)) { aid_client_memory_shutdown(&app); return EXIT_FAILURE; }
     banner(&app);
     if (aid_client_memory_negotiate(&app)) {
@@ -315,7 +361,7 @@ int main(int argc, char **argv)
         }
     }
     if (app.session.privileged) aid_connection_send(&app, "/disable");
-    if (app.memory.enabled && app.memory.negotiated && app.memory.file_path &&
+    if (app.memory.enabled && app.memory.negotiated && app.memory.storage.file_path &&
         exit_status == EXIT_SUCCESS && aid_client_memory_save(&app)) {
         aid_color_error(&app, "Could not save memory file.");
         exit_status = EXIT_FAILURE;
