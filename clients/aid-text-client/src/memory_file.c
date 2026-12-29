@@ -120,34 +120,96 @@ static int read_password(AppContext *app, bool confirm)
     return result;
 }
 
+// Tell the user exactly why a directory was refused. Never change the
+// permissions of a pre-existing directory on the user's behalf.
+static int storage_error(AppContext *app, const char *message)
+{
+    aid_color_error(app, message);
+    return -1;
+}
+
+static int check_memory_directory(AppContext *app)
+{
+    ClientMemoryStorage *storage = &app->memory.storage;
+    char *directory = strdup(storage->directory);
+    if (!directory) return storage_error(app, "Cannot allocate memory directory path.");
+    // A trailing slash makes lstat follow a final symlink on Linux.
+    size_t length = strlen(directory);
+    while (length > 1 && directory[length - 1] == '/') directory[--length] = 0;
+    struct stat status;
+    if (mkdir(directory, 0700) && errno != EEXIST) {
+        char message[256];
+        int error_number = errno;
+        if (error_number == ENOENT)
+            snprintf(message, sizeof(message), "Cannot create memory directory: parent directory does not exist. Create it with mkdir -p first.");
+        else
+            snprintf(message, sizeof(message), "Cannot create memory directory: %s.", strerror(error_number));
+        free(directory);
+        return storage_error(app, message);
+    }
+    int result = lstat(directory, &status);
+    free(directory);
+    if (result) return storage_error(app, "Cannot inspect memory directory.");
+    if (!S_ISDIR(status.st_mode))
+        return storage_error(app, "Memory directory must be a real directory, not a file or symbolic link.");
+    if (status.st_uid != geteuid())
+        return storage_error(app, "Memory directory must be owned by the current user.");
+    mode_t required = storage->list_only ? 0500 : 0700;
+    if ((status.st_mode & 077) || (status.st_mode & required) != required) {
+        char message[256];
+        snprintf(message, sizeof(message),
+                 "Memory directory permissions are %04o; owner-only access is required. Run chmod 700 on the selected directory and retry.",
+                 (unsigned)(status.st_mode & 0777));
+        return storage_error(app, message);
+    }
+    return 0;
+}
+
 int aid_client_memory_storage_open(AppContext *app)
 {
     ClientMemoryStorage *storage = &app->memory.storage;
     if (!storage->file_path && !storage->directory) return 0;
     if (storage->directory) {
-        if (mkdir(storage->directory, 0700) && errno != EEXIST) return -1;
-        struct stat status;
-        if (lstat(storage->directory, &status) || !S_ISDIR(status.st_mode) ||
-            status.st_uid != geteuid() || (status.st_mode & 077)) return -1;
-        if (storage->list_only) return read_password(app, false);
+        if (check_memory_directory(app)) return -1;
+        if (storage->list_only) {
+            if (read_password(app, false))
+                return storage_error(app, "Memory passphrase missing, invalid or cancelled.");
+            return 0;
+        }
         if (storage->requested_uuid) {
-            if (!uuid_valid(storage->requested_uuid)) return -1;
+            if (!uuid_valid(storage->requested_uuid))
+                return storage_error(app, "Invalid conversation UUID. Use a UUID from --memory-list.");
             memcpy(storage->uuid, storage->requested_uuid, AID_MEMORY_UUID_SIZE);
-        } else if (uuid_create(storage->uuid)) return -1;
+        } else if (uuid_create(storage->uuid))
+            return storage_error(app, "Could not generate conversation UUID.");
         storage->owned_path = conversation_path(storage->directory, storage->uuid);
-        if (!storage->owned_path) return -1;
+        if (!storage->owned_path) return storage_error(app, "Cannot allocate conversation path.");
         storage->file_path = storage->owned_path;
-    } else if (uuid_create(storage->uuid)) return -1;
+    } else if (uuid_create(storage->uuid))
+        return storage_error(app, "Could not generate conversation UUID.");
     snprintf(storage->title, sizeof(storage->title), "%s",
              storage->requested_title ? storage->requested_title : "Untitled conversation");
-    if (!aid_client_memory_title_valid(storage->title) || lock_conversation(storage)) return -1;
+    if (!aid_client_memory_title_valid(storage->title))
+        return storage_error(app, "Invalid conversation title.");
+    if (lock_conversation(storage))
+        return storage_error(app, "Cannot lock conversation (already open, unsafe lock file, or insufficient permissions).");
     struct stat status;
     bool exists = lstat(storage->file_path, &status) == 0;
-    if ((!exists && errno != ENOENT) || (exists && !trusted_file(&status)) ||
-        (storage->directory && exists != (storage->requested_uuid != NULL)) ||
-        (exists && storage->requested_title) || (storage->import_legacy && !exists)) return -1;
-    if (read_password(app, !exists || storage->import_legacy)) return -1;
-    return aid_client_memory_load(app, !exists);
+    if (!exists && errno != ENOENT)
+        return storage_error(app, "Cannot inspect conversation file.");
+    if (exists && !trusted_file(&status))
+        return storage_error(app, "Unsafe conversation file: use an owner-only regular file (chmod 600), without links.");
+    if (storage->directory && exists != (storage->requested_uuid != NULL))
+        return storage_error(app, exists ? "Conversation UUID already exists." : "Saved conversation UUID not found.");
+    if (exists && storage->requested_title)
+        return storage_error(app, "Conversation exists; rename with /memory name instead.");
+    if (storage->import_legacy && !exists)
+        return storage_error(app, "Legacy memory file not found.");
+    if (read_password(app, !exists || storage->import_legacy))
+        return storage_error(app, "Memory passphrase missing, invalid, mismatched or cancelled.");
+    if (aid_client_memory_load(app, !exists))
+        return storage_error(app, "Cannot load conversation (wrong passphrase, legacy/corrupt file, unsafe permissions or size). See --help.");
+    return 0;
 }
 
 void aid_client_memory_storage_close(AppContext *app)

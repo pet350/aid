@@ -1,4 +1,4 @@
-# AID Text Client 0.1.7
+# AID Text Client 0.1.8
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -183,6 +183,20 @@ Create a new conversation in an owner-only directory (created mode 0700 if
 absent). Every new conversation gets a random version-4 UUID; the filename
 is the UUID followed by `.aidmem`. Its title is encrypted, not part of the
 filename.
+
+If you created the directory yourself, ordinary `mkdir` may give it
+mode 0755. AID refuses that directory until you explicitly make it private:
+
+```sh
+mkdir -p "$HOME/.aid-conversations"
+chmod 700 "$HOME/.aid-conversations"
+```
+
+AID creates a missing final directory automatically, but its parent must
+already exist. It does not change permissions on existing directories;
+0.1.8 reports the specific reason a path was refused. The final directory
+must be a real directory owned by the running user, not a symbolic link.
+
 
 ```sh
 aid-text-client --host aid.example.org --port 5556 --encrypt \

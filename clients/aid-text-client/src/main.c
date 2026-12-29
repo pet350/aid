@@ -292,7 +292,6 @@ int main(int argc, char **argv)
     if (option_result != 0) return option_result > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     install_signal_handlers();
     if (aid_client_memory_storage_open(&app)) {
-        aid_color_error(&app, "Cannot open conversation (wrong passphrase, legacy/corrupt file, unsafe permissions, or already in use). See --help.");
         aid_client_memory_shutdown(&app);
         return EXIT_FAILURE;
     }

@@ -1,3 +1,11 @@
+## Text client 0.1.8 (memory-dev3 directory diagnostics)
+
+- Explain rejected memory directory permissions, ownership, links, missing
+  parents, lock conflicts and invalid conversation selections. Preserve
+  owner-only storage; do not silently chmod existing directories.
+- Test automatic subdirectory creation, normal mkdir permissions, nested
+  paths, and rejection of symbolic links including trailing slashes.
+
 ## 0.5.1-memory-dev3 (encrypted persistent conversations)
 
 - Text client 0.1.7: AES-256-GCM authenticated persistence using existing

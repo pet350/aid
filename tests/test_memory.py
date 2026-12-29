@@ -421,8 +421,35 @@ encryption=true
             swapped.chmod(0o600)
             assert named_client("/quit\n", ("--conversation", swapped_id)).returncode != 0
             directory.chmod(0o755)
-            assert named_client("/quit\n", ("--conversation", first_id)).returncode != 0
+            rejected = named_client("/quit\n", ("--conversation", first_id))
+            assert rejected.returncode != 0 and "permissions are 0755" in rejected.stderr
+            assert (directory.stat().st_mode & 0o777) == 0o755
             directory.chmod(0o700)
+            def list_directory(path):
+                return subprocess.run([CLIENT, "--memory-dir", str(path), "--memory-list", "--no-color"],
+                                      env=FILE_ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      universal_newlines=True, timeout=30)
+            ordinary = Path(temp) / "ordinary"
+            ordinary.mkdir(mode=0o755)
+            ordinary.chmod(0o755)
+            result = list_directory(ordinary)
+            assert result.returncode != 0 and "chmod 700" in result.stderr
+            ordinary.chmod(0o700)
+            assert list_directory(ordinary).returncode == 0
+            child = ordinary / "private-child"
+            assert list_directory(child).returncode == 0
+            assert (child.stat().st_mode & 0o777) == 0o700
+            missing = ordinary / "missing-parent" / "child"
+            result = list_directory(missing)
+            assert result.returncode != 0 and "parent directory does not exist" in result.stderr
+            missing.parent.mkdir()
+            assert list_directory(missing).returncode == 0
+            alias = Path(temp) / "directory-alias"
+            alias.symlink_to(child)
+            for path in (str(alias), str(alias) + "/"):
+                result = list_directory(path)
+                assert result.returncode != 0 and "symbolic link" in result.stderr
+            print("Memory directory: mode diagnostics, private subdirectories, missing parents and symlink rejection: PASS")
             print("Encrypted conversations: AES-GCM, UUID, titles, wrong key, tampering, locks, migration and isolation: PASS")
             print("Memory summaries: default off, runtime policy, compact/clear, isolated sessions, failures and private turns: PASS")
             print("Client summaries and facts: manual/auto, encrypted persistence, search, forget, corrupt input, clear: PASS")
