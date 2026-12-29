@@ -139,12 +139,12 @@ test-dns: plugin-dns
 	$(PYTHON) tests/test_dns.py tests/build/dns-test.so plugins/dns/dns.so $(DNS_DAEMON)
 # LDAP administration is a separate module; standalone target works even
 # with WITH_LDAP=0 when OpenLDAP development libraries are installed.
-.PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin
-LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ldap_connection.c plugins/ldap/ldap_query.c
+.PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin test-ldap-write
+LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ldap_connection.c plugins/ldap/ldap_query.c plugins/ldap/ldap_write.c
 LDAP_PLUGIN_HEADERS = plugins/ldap/ldap_plugin.h include/aid_plugin.h
 plugin-ldap: plugins/ldap/ldap.so
 plugins/ldap/ldap.so: $(LDAP_PLUGIN_SRC) $(LDAP_PLUGIN_HEADERS)
-	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(LDAP_PLUGIN_SRC) -lldap -llber $(shell pkg-config --libs json-c)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(LDAP_PLUGIN_SRC) -lldap -llber -lcrypto -pthread $(shell pkg-config --libs json-c)
 install-ldap-plugin: plugin-ldap
 	install -Dm755 plugins/ldap/ldap.so $(DESTDIR)$(PLUGIN_DIR)/ldap.so
 	install -Dm644 plugins/ldap/ldap.conf.example $(DESTDIR)$(PREFIX)/share/aid/ldap-plugin.conf.example
@@ -153,7 +153,11 @@ install-ldap-plugin: plugin-ldap
 	if test ! -e "$$dir/ldap.conf" && test ! -L "$$dir/ldap.conf"; then \
 	    (umask 077; set -C; cat plugins/ldap/ldap.conf.example > "$$dir/ldap.conf"); \
 	fi
-test-ldap-plugin: plugin-ldap
+test-ldap-write: plugin-ldap
+	mkdir -p tests/build
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DLDAP_WRITE_TTL=2 -o tests/build/ldap-write-test.so $(LDAP_PLUGIN_SRC) -lldap -llber -lcrypto -pthread $(shell pkg-config --libs json-c)
+	$(PYTHON) tests/test_ldap_write.py plugins/ldap/ldap.so tests/build/ldap-write-test.so
+test-ldap-plugin: plugin-ldap test-ldap-write
 	AID_TEST_NO_SYSTEM_LDAP=$(if $(filter 0,$(WITH_LDAP)),1,0) $(PYTHON) tests/test_ldap_plugin.py plugins/ldap/ldap.so $(LDAP_PLUGIN_DAEMON) $(LDAP_PLUGIN_CRYPTO)
 ifeq ($(WITH_PLUGINS),1)
 LDAP_PLUGIN_DAEMON = ./$(TARGET)

@@ -3,7 +3,7 @@
 #include <string.h>
 #include <sys/time.h>
 
-int ldap_plugin_connect(const LdapPluginContext *context, LdapRequestContext *request)
+static int connect_as(const LdapPluginContext *context, LdapRequestContext *request, bool write)
 {
     const LdapPluginConfig *config = &context->config;
     int version = LDAP_VERSION3;
@@ -39,15 +39,28 @@ int ldap_plugin_connect(const LdapPluginContext *context, LdapRequestContext *re
         status = ldap_start_tls_s(request->connection, NULL, NULL);
         if (status != LDAP_SUCCESS) goto failed;
     }
-    stage = "lookup bind";
-    struct berval credential = {.bv_val = config->lookup_password,
-                               .bv_len = strlen(config->lookup_password)};
-    status = ldap_sasl_bind_s(request->connection, config->lookup_bind_dn,
+    stage = write ? "write bind" : "lookup bind";
+    char *password = write ? config->write_password : config->lookup_password;
+    const char *bind_dn = write ? config->write_bind_dn : config->lookup_bind_dn;
+    struct berval credential = {.bv_val = password, .bv_len = strlen(password)};
+    status = ldap_sasl_bind_s(request->connection, bind_dn,
                              LDAP_SASL_SIMPLE, &credential, NULL, NULL, NULL);
     if (status == LDAP_SUCCESS) return 0;
 failed:
     ldap_plugin_append(request, "LDAP: %s failed: %s (%d)", stage, ldap_err2string(status), status);
     return -1;
+}
+
+int ldap_plugin_connect(const LdapPluginContext *context, LdapRequestContext *request)
+{
+    return connect_as(context, request, false);
+}
+
+int ldap_plugin_connect_write(const LdapPluginContext *context, LdapRequestContext *request)
+{
+    if (!context->config.allow_write || !context->config.write_password)
+        return -1;
+    return connect_as(context, request, true);
 }
 
 void ldap_plugin_disconnect(LdapRequestContext *request)

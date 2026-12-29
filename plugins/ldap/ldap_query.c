@@ -46,7 +46,7 @@ void ldap_plugin_value(LdapRequestContext *request, const char *value, size_t le
     }
 }
 
-static bool is_under_base(const char *dn, const char *base)
+static bool compare_dn_suffix(const char *dn, const char *base, bool strict)
 {
     LDAPDN parsed_dn = NULL, parsed_base = NULL;
     bool matches = false;
@@ -56,7 +56,7 @@ static bool is_under_base(const char *dn, const char *base)
     size_t dn_count = 0, base_count = 0;
     while (parsed_dn[dn_count]) ++dn_count;
     while (parsed_base[base_count]) ++base_count;
-    if (dn_count < base_count || !base_count) goto done;
+    if (dn_count < base_count || !base_count || (strict && dn_count == base_count)) goto done;
     matches = true;
     /* Conservatively require identical suffix values after LDAP parsing.
      * Attribute names are case-insensitive; arbitrary DN values need not be.
@@ -81,6 +81,16 @@ done:
     if (parsed_dn) ldap_dnfree(parsed_dn);
     if (parsed_base) ldap_dnfree(parsed_base);
     return matches;
+}
+
+static bool is_under_base(const char *dn, const char *base)
+{
+    return compare_dn_suffix(dn, base, false);
+}
+
+bool ldap_plugin_dn_is_descendant(const char *dn, const char *base)
+{
+    return compare_dn_suffix(dn, base, true);
 }
 
 /* Accept a full DN within the configured suffix, or an unambiguous relative

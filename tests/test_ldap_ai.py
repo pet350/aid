@@ -14,7 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler
 from http_compat import ThreadingHTTPServer
-from test_ldap_plugin import (Aid1, BASE, ENTRY, LOOKUP, QUERIES, ERRORS as LDAP_ERRORS,
+from test_ldap_plugin import (Aid1, BASE, ENTRY, LOOKUP, QUERIES, WRITER, WRITE_BASE, WRITES, ERRORS as LDAP_ERRORS,
                               Directory, LDAPServer, certificate, independent_config,
                               free_udp_port, can_unix)
 
@@ -51,6 +51,7 @@ class Provider(BaseHTTPRequestHandler):
                          for item in group["functionDeclarations"]] if gemini else
                         [item["function"]["name"] for item in body.get("tools", [])])
         assert "no_policy" not in declarations
+        assert "ldap_write" not in declarations
         initial = len(messages) == (1 if gemini else 2)
 
         def answer(text):
@@ -116,7 +117,10 @@ def daemon(root, directory, provider, provider_name, allow_ai, allow_udp, global
     plugin_config.touch(mode=0o600)
     plugin_config.write_text(("USE_SYSTEM_LDAP=Yes\n" if system else independent_config(root, directory)) +
                              ("ALLOW_AI_READ=Yes\n" if allow_ai else "") +
-                             ("ALLOW_ENCRYPTED_UDP=Yes\n" if allow_udp else ""))
+                             ("ALLOW_ENCRYPTED_UDP=Yes\n" if allow_udp else "") +
+                             ("ALLOW_WRITE=Yes\nwrite_base_dn={}\nwrite_bind_dn={}\n"
+                              "write_password=write-fixture-password\n").format(
+                                  WRITE_BASE.decode(), WRITER.decode()))
     config = root / "aid.conf"
     config.write_text("""foreground=true
 provider={}
@@ -304,6 +308,7 @@ def main():
                 exercise(root, directory, mock, "gemini", True, True, system=True)
             directory.shutdown()
             mock.shutdown()
+    assert not WRITES, WRITES
     assert not LDAP_ERRORS, LDAP_ERRORS
     assert not ERRORS, ERRORS
     print("LDAP AI disclosure, scoped read-only queries, privilege generations, no history, provider and policy separation: PASS")

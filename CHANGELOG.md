@@ -1,3 +1,29 @@
+## 0.5.1-ldap-write-dev1 (memory + LDAP administration integration)
+
+- Carry the confirmed LDAP add/modify prototype forward onto the tested memory
+  checkpoint, retaining text client 0.1.9 and all memory/session lifecycle limits.
+- Keep record writes opt-in, local UNIX only, scoped and separately authenticated.
+  No AI, UDP, delete, rename, or schema writes in this checkpoint.
+- ldap.so 0.3.1: report config error line and known option without values;
+  distinguish permission/file errors from malformed settings. Wipe pending
+  operation storage at orderly plugin shutdown.
+
+## 0.5.1-ldap-admin-dev1 (development checkpoint)
+
+- ldap.so 0.3.0: manual local UNIX-only /ldap_write add and modify
+  (selected metadata replacement), default disabled; separate delegated
+  write bind and strictly scoped write DN subtree in either LDAP mode.
+- Bounded, mutex-protected pending operations, exact previews, random
+  one-time 120-second tokens tied to session and authorization generation,
+  cancellation and no retries after confirmation. Audit session, operation,
+  DN, field count and result without attribute values or tokens.
+- ABI 1 optional AIDPluginIO authorization-generation tail; old binaries
+  remain compatible with the new daemon. Check queued authorization epoch
+  for privileged manual plugin dispatch as well as restricted AI reads.
+- AI writes, UDP/serial writes, account-control/membership changes, deletion,
+  rename and schema writes remain unavailable; no confirmation bypass.
+- New real libldap TLS fixture tests and existing daemon read regressions.
+
 ## Text client 0.1.9 (interactive conversation restore)
 
 - Add /memory restore UUID or TITLE and /memory load aliases, without

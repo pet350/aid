@@ -28,6 +28,9 @@ void ldap_plugin_config_free(LdapPluginContext *context)
     free(config->lookup_bind_dn);
     clear_password(config->lookup_password);
     free(config->ca_file);
+    free(config->write_base_dn);
+    free(config->write_bind_dn);
+    clear_password(config->write_password);
     memset(config, 0, sizeof(*config));
 }
 
@@ -69,49 +72,84 @@ static int parse_scope(const char *value, int *scope)
 }
 
 static int set_option(LdapPluginConfig *config, const char *key, const char *value,
-                      unsigned *seen)
+                      unsigned *seen, size_t line_number)
 {
     static const char *keys[] = {"USE_SYSTEM_LDAP", "server_uri", "base_dn",
         "lookup_bind_dn", "lookup_password", "ca_file", "timeout_seconds",
-        "search_scope", "max_search_results", "ALLOW_ENCRYPTED_UDP", "ALLOW_AI_READ"};
+        "search_scope", "max_search_results", "ALLOW_ENCRYPTED_UDP", "ALLOW_AI_READ",
+        "ALLOW_WRITE", "write_base_dn", "write_bind_dn", "write_password",
+        "ALLOW_AI_WRITE", "ALLOW_SCHEMA_WRITE", "REQUIRE_WRITE_CONFIRMATION"};
     size_t index;
     for (index = 0; index < sizeof(keys)/sizeof(keys[0]); ++index)
         if (!strcasecmp(key, keys[index])) break;
-    if (index == sizeof(keys)/sizeof(keys[0]) || (*seen & (1u << index)))
+    if (index == sizeof(keys)/sizeof(keys[0])) {
+        /* Unknown names are untrusted input; never echo them or values. */
+        fprintf(stderr, "[LDAP-PLUGIN] config line=%zu: unknown option\n", line_number);
         return -1;
+    }
+    if (*seen & (1u << index)) {
+        fprintf(stderr, "[LDAP-PLUGIN] config line=%zu: duplicate option %s\n",
+                line_number, keys[index]);
+        return -1;
+    }
     *seen |= 1u << index;
+    int result = -1;
     switch (index) {
     case 0:
         if (!strcasecmp(value, "yes") || !strcasecmp(value, "true"))
             config->use_system_ldap = true;
         else if (!strcasecmp(value, "no") || !strcasecmp(value, "false"))
             config->use_system_ldap = false;
-        else return -1;
-        return 0;
-    case 1: return copy_value(&config->server_uri, value);
-    case 2: return copy_value(&config->base_dn, value);
-    case 3: return copy_value(&config->lookup_bind_dn, value);
-    case 4: return copy_value(&config->lookup_password, value);
-    case 5: return copy_value(&config->ca_file, value);
-    case 6: return parse_integer(value, 1, 15, &config->timeout_seconds);
-    case 7: return parse_scope(value, &config->search_scope);
-    case 8: return parse_integer(value, 1, LDAP_PLUGIN_MAX_ENTRIES, &config->max_search_results);
+        else break;
+        result = 0;
+        break;
+    case 1: result = copy_value(&config->server_uri, value); break;
+    case 2: result = copy_value(&config->base_dn, value); break;
+    case 3: result = copy_value(&config->lookup_bind_dn, value); break;
+    case 4: result = copy_value(&config->lookup_password, value); break;
+    case 5: result = copy_value(&config->ca_file, value); break;
+    case 6: result = parse_integer(value, 1, 15, &config->timeout_seconds); break;
+    case 7: result = parse_scope(value, &config->search_scope); break;
+    case 8: result = parse_integer(value, 1, LDAP_PLUGIN_MAX_ENTRIES, &config->max_search_results); break;
     case 9:
         if (!strcasecmp(value, "yes") || !strcasecmp(value, "true"))
             config->allow_encrypted_udp = true;
         else if (!strcasecmp(value, "no") || !strcasecmp(value, "false"))
             config->allow_encrypted_udp = false;
-        else return -1;
-        return 0;
+        else break;
+        result = 0;
+        break;
     case 10:
         if (!strcasecmp(value, "yes") || !strcasecmp(value, "true"))
             config->allow_ai_read = true;
         else if (!strcasecmp(value, "no") || !strcasecmp(value, "false"))
             config->allow_ai_read = false;
-        else return -1;
-        return 0;
-    default: return -1;
+        else break;
+        result = 0;
+        break;
+    case 11:
+        if (!strcasecmp(value, "yes") || !strcasecmp(value, "true"))
+            config->allow_write = true;
+        else if (!strcasecmp(value, "no") || !strcasecmp(value, "false"))
+            config->allow_write = false;
+        else break;
+        result = 0;
+        break;
+    case 12: result = copy_value(&config->write_base_dn, value); break;
+    case 13: result = copy_value(&config->write_bind_dn, value); break;
+    case 14: result = copy_value(&config->write_password, value); break;
+    case 15: case 16: /* Not available in this stage; fail closed. */
+        result = strcasecmp(value, "no") && strcasecmp(value, "false") ? -1 : 0;
+        break;
+    case 17: /* Confirmation cannot be disabled. */
+        result = strcasecmp(value, "yes") && strcasecmp(value, "true") ? -1 : 0;
+        break;
+    default: break;
     }
+    if (result)
+        fprintf(stderr, "[LDAP-PLUGIN] config line=%zu: invalid or unsupported value for %s\n",
+                line_number, keys[index]);
+    return result;
 }
 
 /* An explicitly selected config must exist. A missing default means system
@@ -120,14 +158,21 @@ static int read_config(LdapPluginConfig *config, unsigned *seen)
 {
     const char *selected = getenv("AID_LDAP_PLUGIN_CONFIG");
     const char *path = selected ? selected : "/etc/aid/plugins/ldap.conf";
-    if (path[0] != '/') return -1;
+    if (path[0] != '/') {
+        fprintf(stderr, "[LDAP-PLUGIN] config path must be absolute\n");
+        return -1;
+    }
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-        return !selected && errno == ENOENT ? 0 : -1;
+    if (fd < 0) {
+        if (!selected && errno == ENOENT) return 0;
+        fprintf(stderr, "[LDAP-PLUGIN] cannot open config (errno=%d)\n", errno);
+        return -1;
+    }
     struct stat metadata;
     if (fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) ||
         (metadata.st_uid != 0 && metadata.st_uid != geteuid()) ||
         (metadata.st_mode & 0077) || metadata.st_size > LDAP_PLUGIN_MAX_CONFIG) {
+        fprintf(stderr, "[LDAP-PLUGIN] config rejected: requires a regular owner-only file within size limit\n");
         close(fd);
         return -1;
     }
@@ -137,21 +182,33 @@ static int read_config(LdapPluginConfig *config, unsigned *seen)
     while (used < sizeof(buffer)) {
         ssize_t count = read(fd, buffer + used, sizeof(buffer) - used);
         if (count < 0 && errno == EINTR) continue;
-        if (count < 0) goto cleanup;
+        if (count < 0) {
+            fprintf(stderr, "[LDAP-PLUGIN] config read failed (errno=%d)\n", errno);
+            goto cleanup;
+        }
         if (!count) break;
         used += (size_t)count;
     }
-    if (used >= sizeof(buffer) || memchr(buffer, 0, used)) goto cleanup;
+    if (used >= sizeof(buffer) || memchr(buffer, 0, used)) {
+        fprintf(stderr, "[LDAP-PLUGIN] config exceeds size limit or contains NUL bytes\n");
+        goto cleanup;
+    }
     buffer[used] = 0;
-    char *save = NULL;
-    for (char *line = strtok_r(buffer, "\n", &save); line;
-         line = strtok_r(NULL, "\n", &save)) {
+    size_t line_number = 0;
+    for (char *next = buffer; next;) {
+        char *line = next;
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        ++line_number;
         line = trim(line);
         if (!*line || *line == '#' || *line == ';') continue;
         char *separator = strchr(line, '=');
-        if (!separator) goto cleanup;
+        if (!separator) {
+            fprintf(stderr, "[LDAP-PLUGIN] config line=%zu: expected name=value\n", line_number);
+            goto cleanup;
+        }
         *separator = 0;
-        if (set_option(config, trim(line), trim(separator + 1), seen))
+        if (set_option(config, trim(line), trim(separator + 1), seen, line_number))
             goto cleanup;
     }
     result = 0;
@@ -203,7 +260,7 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
     config->max_search_results = 25;
     unsigned seen = 0;
     if (read_config(config, &seen)) {
-        fprintf(stderr, "[LDAP-PLUGIN] invalid or untrusted configuration (requires owner-only file)\n");
+        fprintf(stderr, "[LDAP-PLUGIN] initialization refused: see configuration diagnostic above\n");
         return -1;
     }
     const char *password = getenv("AID_LDAP_PLUGIN_PASSWORD");
@@ -230,8 +287,23 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
         config->lookup_password = NULL;
         if (copy_value(&config->lookup_password, password)) return -1;
     }
+    const char *write_password = getenv("AID_LDAP_WRITE_PASSWORD");
+    if (write_password) {
+        clear_password(config->write_password);
+        config->write_password = NULL;
+        if (copy_value(&config->write_password, write_password)) return -1;
+    }
     if (validate(config)) {
         fprintf(stderr, "[LDAP-PLUGIN] invalid LDAP URI, DN, credentials or connection options\n");
+        return -1;
+    }
+    if (config->allow_write &&
+        (!valid_dn(config->write_base_dn) ||
+         !ldap_plugin_dn_is_descendant(config->write_base_dn, config->base_dn) ||
+         !valid_dn(config->write_bind_dn) ||
+         !strcasecmp(config->write_bind_dn, config->lookup_bind_dn) ||
+         !config->write_password || !*config->write_password)) {
+        fprintf(stderr, "[LDAP-PLUGIN] writes require a separate delegated bind and a strict descendant write_base_dn\n");
         return -1;
     }
     return 0;
