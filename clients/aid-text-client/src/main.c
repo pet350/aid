@@ -5,6 +5,9 @@
 #include "colors.h"
 #include "line_editor.h"
 #include "transport.h"
+#include "memory.h"
+#include "memory_file.h"
+#include "../../../common/memory_protocol.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -46,6 +49,7 @@ static const char client_help[] =
     "  /colors mode <auto|always|never>\n"
     "                        Set color mode\n"
     "  /colors --help        Show color command usage\n"
+    "  /memory [status|on|off|clear|save|load]  Manage extended conversation memory\n"
     "  /quit, /exit           Exit the text client\n"
     "  Color values: named colors or #RRGGBB; /color is an alias for /colors.\n"
     "  Local changes apply to the current client session only.";
@@ -66,6 +70,11 @@ static void print_usage(const char *program_name)
     puts("      --output-color COLOR");
     puts("      --error-color COLOR");
     puts("      --color auto|always|never");
+    puts("      --memory          Enable extended conversation memory (encrypted UDP or UNIX)");
+    puts("      --memory-file PATH   Load and save an explicit owner-only plaintext chat file");
+    puts("      --memory-turns N  Local history turn limit (1-4096)");
+    puts("      --memory-bytes N  Local history byte limit (1024-16777216)");
+    puts("      --context-bytes N Maximum history bytes sent (0-8192)");
     puts("      --no-color        Disable color");
     puts("      --list-colors     List named colors and RGB syntax");
     puts("  -v, --version         Show version");
@@ -91,7 +100,7 @@ static int parse_options(AppContext *app, int argc, char **argv)
     enum {
         OPT_ENCRYPT = 1000, OPT_PLAIN, OPT_HELP, OPT_SOCKET, OPT_LEGACY_LDAP,
         OPT_PROMPT_COLOR, OPT_INPUT_COLOR, OPT_OUTPUT_COLOR, OPT_ERROR_COLOR,
-        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS
+        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE
     };
     static const struct option options[] = {
         {"host", required_argument, NULL, 'h'},
@@ -109,6 +118,12 @@ static int parse_options(AppContext *app, int argc, char **argv)
         {"color", required_argument, NULL, OPT_COLOR_MODE},
         {"no-color", no_argument, NULL, OPT_NO_COLOR},
         {"list-colors", no_argument, NULL, OPT_LIST_COLORS},
+        {"memory", no_argument, NULL, OPT_MEMORY},
+        {"no-memory", no_argument, NULL, OPT_NO_MEMORY},
+        {"memory-file", required_argument, NULL, OPT_MEMORY_FILE},
+        {"memory-turns", required_argument, NULL, OPT_MEMORY_TURNS},
+        {"memory-bytes", required_argument, NULL, OPT_MEMORY_BYTES},
+        {"context-bytes", required_argument, NULL, OPT_CONTEXT_BYTES},
         {"version", no_argument, NULL, 'v'},
         {"help", no_argument, NULL, OPT_HELP},
         {NULL, 0, NULL, 0}
@@ -140,6 +155,20 @@ static int parse_options(AppContext *app, int argc, char **argv)
             color_result = aid_color_set(app, (ColorRole)(option - OPT_PROMPT_COLOR), optarg);
             break;
         case OPT_COLOR_MODE: color_result = aid_color_mode_set(app, optarg); break;
+        case OPT_MEMORY: app->memory.enabled = true; break;
+        case OPT_MEMORY_FILE: app->memory.enabled = true; app->memory.file_path = optarg; break;
+        case OPT_NO_MEMORY: app->memory.enabled = false; break;
+        case OPT_MEMORY_TURNS: case OPT_MEMORY_BYTES: case OPT_CONTEXT_BYTES:
+            if (aid_memory_parse_size(optarg, option == OPT_CONTEXT_BYTES ? 0 :
+                    option == OPT_MEMORY_BYTES ? 1024 : 1,
+                    option == OPT_CONTEXT_BYTES ? AID_MEMORY_CONTEXT_MAX :
+                    option == OPT_MEMORY_BYTES ? MAX_INPUT_SIZE : 4096,
+                    option == OPT_CONTEXT_BYTES ? &app->memory.context_bytes :
+                    option == OPT_MEMORY_BYTES ? &app->memory.max_bytes : &app->memory.max_turns)) {
+                aid_color_error(app, "Invalid memory limit; see --help.");
+                return -1;
+            }
+            break;
         case OPT_NO_COLOR: app->colors.mode = COLOR_NEVER; break;
         default: print_usage(argv[0]); return -1;
         }
@@ -207,13 +236,23 @@ int main(int argc, char **argv)
             .encrypted = true
         }
     };
+    aid_client_memory_init(&app);
     aid_colors_init(&app);
     if (aid_colors_environment(&app)) return EXIT_FAILURE;
     int option_result = parse_options(&app, argc, argv);
     if (option_result != 0) return option_result > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (app.memory.enabled && app.memory.file_path && aid_client_memory_load(&app, true)) {
+        aid_color_error(&app, "Cannot load memory file (invalid format, size or permissions).");
+        return EXIT_FAILURE;
+    }
     install_signal_handlers();
-    if (aid_connection_open(&app)) return EXIT_FAILURE;
+    if (aid_connection_open(&app)) { aid_client_memory_shutdown(&app); return EXIT_FAILURE; }
     banner(&app);
+    if (aid_client_memory_negotiate(&app)) {
+        aid_connection_close(&app);
+        aid_client_memory_shutdown(&app);
+        return EXIT_FAILURE;
+    }
 
     int exit_status = EXIT_SUCCESS;
     while (!aid_stop_requested) {
@@ -229,7 +268,10 @@ int main(int argc, char **argv)
         }
 
         int result = 0;
-        if (!*command || aid_colors_command(&app, command)) {
+        int memory_command = aid_client_memory_command(&app, command);
+        if (memory_command) {
+            if (memory_command < 0) result = -1;
+        } else if (!*command || aid_colors_command(&app, command)) {
             // Empty line or local color command.
         } else if (!strcmp(command, "/enable")) {
             result = aid_enable(&app);
@@ -243,7 +285,7 @@ int main(int argc, char **argv)
             if (!app.connection.unix_path && wire_length > MAX_UDP_PAYLOAD) {
                 aid_color_error(&app, "Request is too large for one UDP datagram.");
             } else {
-                char *response = aid_exchange(&app, command);
+                char *response = aid_client_memory_exchange(&app, command);
                 if (!response) result = -1;
                 else {
                     aid_display_response(&app, response, *command == '/');
@@ -264,6 +306,12 @@ int main(int argc, char **argv)
         }
     }
     if (app.session.privileged) aid_connection_send(&app, "/disable");
+    if (app.memory.enabled && app.memory.negotiated && app.memory.file_path &&
+        exit_status == EXIT_SUCCESS && aid_client_memory_save(&app)) {
+        aid_color_error(&app, "Could not save memory file.");
+        exit_status = EXIT_FAILURE;
+    }
+    aid_client_memory_shutdown(&app);
     aid_line_editor_shutdown(&app);
     aid_connection_close(&app);
     fputs(aid_color_reset(&app, false), stdout);

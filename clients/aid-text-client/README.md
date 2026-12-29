@@ -1,14 +1,17 @@
-# AID Text Client 0.1.4
+# AID Text Client 0.1.5
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
-colors, a prompt-aware /enable flow and local UNIX socket support.
+colors, a prompt-aware /enable flow, local UNIX socket support and optional
+extended conversation memory.
 
 ## Build and install
 
 Requires a C11 compiler, make, pkg-config and the OpenSSL development
 headers/library. GTK, GLib, VTE and LDAP client libraries are not required:
-AID itself performs LDAP authentication. On openSUSE, install gcc, make,
+AID itself performs LDAP authentication. Build from the full AID repository;
+the client shares portable C code with the daemon in `../../common/`.
+On openSUSE, install gcc, make,
 pkg-config and libopenssl-devel if needed.
 
     make clean
@@ -57,6 +60,65 @@ authentication and doesn't address AID1 integrity/replay limitations.
 Requests exceeding the datagram size limit are rejected locally. On a
 failed exchange, exit rather than risk interpreting a delayed reply as
 another request's response. Reconnect to start a new session.
+
+## Extended conversation memory
+
+Memory is independent of the Up/Down line editor history. The daemon always
+applies its own configured short-term limits. Enable the client's optional
+extended memory with `--memory` or `/memory on` (ordinary user mode only).
+The client keeps successful ordinary chat turns and sends a bounded selection
+of recent and keyword-relevant older turns, replacing the daemon's context
+for that request. This also works if the daemon accepts a new UDP session
+with a changed source port. No session identity or privileges are restored.
+
+    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt --memory
+
+| Option | Default | Range |
+| --- | --- | --- |
+| --memory-turns | 500 | 1–4096 turns |
+| --memory-bytes | 4194304 | 1024–16777216 bytes |
+| --context-bytes | 8192 | 0–8192 bytes |
+
+The first local storage limit reached wins. A very large single turn is
+skipped. The context budget is separate from storage and may be reduced to
+fit a UDP packet; a zero context budget sends no past turns. The current
+request is separate. Keyword selection is a lightweight heuristic, not
+semantic search or model-generated summaries. An older fact is not
+guaranteed to be selected. No extra provider calls are used.
+The client negotiates the memory protocol with the daemon and uses normal
+chat if it is unsupported. Plaintext UDP cannot use extended memory.
+Privileged chat, authentication, slash commands and failed responses are
+not added to client memory.
+
+For persistence across clean exits and reconnects:
+
+    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt \
+        --memory-file "$HOME/aid-chat.memory"
+
+This option enables extended memory, loads an existing file and saves on a
+successful clean exit. The file is a bounded private transcript (mode
+0600, no symbolic links or hard links), saved using atomic replacement.
+It is **not encrypted at rest**. Use a separate file for each conversation
+or server, and do not place it in a public/shared directory or commit it
+to Git. On Android use Termux's private home directory, not shared storage.
+Ordinary chat may contain personal data and is sent to the configured AI
+provider; never type passwords or other secrets into chat.
+
+| Local command | Purpose |
+| --- | --- |
+| /memory status | Show local storage, limits and negotiated protocol |
+| /memory on | Enable extended memory |
+| /memory off | Disable and clear local RAM only; leave any saved file intact |
+| /memory clear | Clear local memory, configured saved file and current daemon session |
+| /memory save | Save now (requires --memory-file) |
+| /memory load | Reload the configured file (requires --memory-file) |
+
+`/session memory` reports daemon history separately;
+`/session memory clear` clears only that current daemon session.
+Use `--no-memory` to disable client memory at launch. Memory does not
+automatically reconnect on timeout; start another client with the same
+private file to resume previously saved ordinary chat. A crash before
+saving may lose recent local turns.
 
 ## LDAP authentication
 
@@ -173,7 +235,7 @@ prompt markers from slash-command replies, not from ordinary AI chat.
 - /enable: server-driven authentication.
 - /auth cancel: cancel an outstanding authentication exchange.
 - /help: fetches the daemon command reference and appends a separate local
-  text-client command section, including color settings and exit commands.
+  text-client command section, including color settings, memory and exit commands.
 - /status, /sessions, /plugins, /weather and other daemon commands: forwarded
   unchanged to AID.
 
@@ -181,6 +243,9 @@ prompt markers from slash-command replies, not from ordinary AI chat.
 
 - main.c / main.h: AppContext, options, main loop and session state.
 - colors.c / colors.h: validated palette, RGB, local color commands.
+- memory.c / memory.h: bounded context negotiation, retention and recall.
+- memory_file.c / memory_file.h: optional private transcript storage.
+- ../../common/: shared bounded turn storage and versioned context protocol.
 - transport.c / transport.h: connected UDP and UNIX socket exchanges.
 - auth.c / auth.h: prompt-aware enable flow and reply display.
 - line_editor.c / line_editor.h: terminal editing and protected password entry.

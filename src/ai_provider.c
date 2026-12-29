@@ -119,7 +119,7 @@ static char *provider_request_for_session(DaemonContext *dc, AidSession *session
 }
 
 char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
-                        const char *prompt, gboolean privileged_at_enqueue,
+                        const char *prompt, const char *history, gboolean privileged_at_enqueue,
                         guint64 auth_generation, gboolean *restricted_turn) {
     *restricted_turn = FALSE;
     if (!prompt) {
@@ -133,12 +133,16 @@ char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
     }
 
     if (chunks->len == 1) {
-        char *response_text = provider_request_for_session(daemon_context, session, chunks->items[0],
-                                                          privileged_at_enqueue, auth_generation, restricted_turn);
+        char *contextual_prompt = NULL;
+        int formatted = history && *history
+            ? asprintf(&contextual_prompt, "Conversation history:\n%s\nUser request:\n%s", history, chunks->items[0])
+            : asprintf(&contextual_prompt, "User request:\n%s", chunks->items[0]);
+        char *response_text = formatted < 0 ? NULL : provider_request_for_session(
+            daemon_context, session, contextual_prompt, privileged_at_enqueue, auth_generation, restricted_turn);
+        if (formatted >= 0) free(contextual_prompt);
         aid_auto_chunks_free(chunks);
         return response_text;
     }
-
     aid_log(daemon_context,"AutoChunk split request into %zu chunks",chunks->len);
     size_t combined_capacity = 4096;
     size_t combined_length = 0;
@@ -151,38 +155,57 @@ char *aid_provider_send(DaemonContext *daemon_context, AidSession *session,
     combined_analysis[0] = 0;
     const char *prefix = "The following are analyses of separate chunks of one user request. Synthesize them into one accurate answer.\n\n";
     combined_length = strlen(prefix);
-    if (combined_length + 1 > combined_capacity) {
-        combined_capacity = combined_length + 1;
-        combined_analysis = realloc(combined_analysis, combined_capacity);
-    }
     memcpy(combined_analysis,prefix,combined_length + 1);
     for (size_t chunk_index = 0; chunk_index < chunks->len; chunk_index++) {
         char *instruction = NULL;
-        asprintf(&instruction, "Analyze chunk %zu of %zu. Preserve important facts and details.\n\n%s",
-                 chunk_index + 1, chunks->len, chunks->items[chunk_index]);
+        if (asprintf(&instruction, "Analyze chunk %zu of %zu. Preserve important facts and details.\n\n%s",
+                     chunk_index + 1, chunks->len, chunks->items[chunk_index]) < 0) {
+            free(combined_analysis);
+            aid_auto_chunks_free(chunks);
+            return NULL;
+        }
         char *chunk_response = provider_request_once(daemon_context, instruction);
         free(instruction);
-
         if (!chunk_response) {
             free(combined_analysis);
             aid_auto_chunks_free(chunks);
             return NULL;
         }
 
-        size_t response_capacity_needed = strlen(chunk_response) + 64;
-        if (combined_length + response_capacity_needed + 1 > combined_capacity) {
-            while (combined_length + response_capacity_needed + 1 > combined_capacity) {
-                combined_capacity *= 2;
-            }
-            combined_analysis = realloc(combined_analysis, combined_capacity);
+        size_t response_length = strlen(chunk_response);
+        const size_t analysis_limit = AID_SESSION_BUFFER_MAX;
+        if (combined_length > analysis_limit - 64 ||
+            response_length > analysis_limit - 64 - combined_length) {
+            daemon_context_error(daemon_context, "Combined chunk analysis exceeds memory limit");
+            free(chunk_response);
+            free(combined_analysis);
+            aid_auto_chunks_free(chunks);
+            return NULL;
         }
-
-        combined_length += (size_t)snprintf(combined_analysis + combined_length, combined_capacity - combined_length, "--- CHUNK %zu ---\n%s\n\n",
-                                 chunk_index + 1, chunk_response);
+        size_t required = combined_length + response_length + 64;
+        if (required > combined_capacity) {
+            char *expanded = realloc(combined_analysis, required);
+            if (!expanded) {
+                free(chunk_response);
+                free(combined_analysis);
+                aid_auto_chunks_free(chunks);
+                return NULL;
+            }
+            combined_analysis = expanded;
+            combined_capacity = required;
+        }
+        combined_length += (size_t)snprintf(combined_analysis + combined_length,
+            combined_capacity - combined_length, "--- CHUNK %zu ---\n%s\n\n",
+            chunk_index + 1, chunk_response);
         free(chunk_response);
     }
-    char *final_response = provider_request_for_session(daemon_context, session, combined_analysis,
-                                                       privileged_at_enqueue, auth_generation, restricted_turn);
+    char *final_prompt = NULL;
+    int formatted = history && *history
+        ? asprintf(&final_prompt, "Conversation history:\n%s\nUser request analysis:\n%s", history, combined_analysis)
+        : asprintf(&final_prompt, "%s", combined_analysis);
+    char *final_response = formatted < 0 ? NULL : provider_request_for_session(
+        daemon_context, session, final_prompt, privileged_at_enqueue, auth_generation, restricted_turn);
+    if (formatted >= 0) free(final_prompt);
     free(combined_analysis);
     aid_auto_chunks_free(chunks);
     return final_response;

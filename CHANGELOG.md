@@ -1,3 +1,20 @@
+## 0.5.1-memory-dev1 (conversation memory development)
+
+- Fix saturated rolling history: evict complete oldest turns before allocating
+  a new turn. Configurable turn and byte caps plus global enable/disable;
+  retain the existing session_history_max configuration and CLI/env aliases.
+- Per-session status and clear, privileged live limits, counts-only debug
+  logging; central DaemonContext.memory and session memory structures.
+- Separate context from auto-chunking of the current prompt; bound combined
+  chunk analysis. Do not save restricted-tool turns or failed AI requests.
+- Text client 0.1.5: opt-in extended memory, bounded recent/keyword recall,
+  optional owner-only plaintext transcript file, capability negotiation,
+  and context replacement rather than recursive history duplication.
+- Add offline memory unit and real encrypted UDP mock-provider integration
+  tests, including session isolation, source-port changes, persistence and
+  unsafe file rejection. Preserve AID1 format, native plugin ABI 1, LDAP
+  authentication and read-only LDAP plugin from main.
+
 ## 0.5.1-plugin-dev9-fix1 (retry safety checkpoint)
 
 - Address code-scanning alert #8: clamp retry count before calculating

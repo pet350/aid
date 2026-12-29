@@ -46,7 +46,10 @@ void daemon_context_init(DaemonContext *daemon_context)
     daemon_context->runtime.max_ai_workers = AID_DEFAULT_AI_WORKERS;
     daemon_context->runtime.max_queued_requests = AID_DEFAULT_QUEUED_REQUESTS;
     daemon_context->runtime.max_listeners = AID_MAX_LISTENERS;
-    daemon_context->runtime.session_history_max = AID_DEFAULT_HISTORY_MAX;
+    pthread_mutex_init(&daemon_context->memory.mutex, NULL);
+    daemon_context->memory.enabled = TRUE;
+    daemon_context->memory.max_bytes = AID_DEFAULT_HISTORY_MAX;
+    daemon_context->memory.max_turns = AID_DEFAULT_HISTORY_TURNS;
 
     daemon_context->provider.provider = strdup("gemini");
     daemon_context->provider.model = strdup("gemini-2.5-flash");
@@ -94,6 +97,7 @@ static void free_requests(AidSession *session)
     AidRequest *request = session->request_head;
     while (request) {
         AidRequest *next_request = request->next;
+        free(request->client_context);
         free(request->payload);
         free(request);
         request = next_request;
@@ -135,7 +139,7 @@ void daemon_context_free(DaemonContext *daemon_context)
         AidSession *session = &daemon_context->sessions.entries[session_index];
         free_requests(session);
         free(session->input_buffer);
-        free(session->conversation);
+        aid_conversation_clear(&session->memory.history);
         pthread_cond_destroy(&session->condition);
         pthread_mutex_destroy(&session->mutex);
     }
@@ -180,6 +184,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     pthread_cond_destroy(&daemon_context->flow_control.condition);
     pthread_mutex_destroy(&daemon_context->flow_control.mutex);
     pthread_mutex_destroy(&daemon_context->stats.mutex);
+    pthread_mutex_destroy(&daemon_context->memory.mutex);
     pthread_mutex_destroy(&daemon_context->listeners.mutex);
     pthread_mutex_destroy(&daemon_context->sessions.mutex);
 }

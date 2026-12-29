@@ -29,3 +29,6 @@ aid.conf.*
 *.zip
 *~
 *.swp
+
+# Optional private client transcripts
+*.memory

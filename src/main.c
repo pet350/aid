@@ -23,7 +23,7 @@
 #include "plugin_manager.h"
 #include "ldap_auth.h"
 
-const char *const AID_VERSION = "0.5.1-plugin-dev9-fix1";
+const char *const AID_VERSION = "0.5.1-memory-dev1";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -137,7 +137,7 @@ int main(int argc, char **argv)
              daemon_context.runtime.max_sessions,
              daemon_context.runtime.max_ai_workers,
              daemon_context.runtime.max_queued_requests,
-             daemon_context.runtime.session_history_max);
+             daemon_context.memory.max_bytes);
 
     if (aid_io_open(&daemon_context) < 0) {
         curl_global_cleanup();

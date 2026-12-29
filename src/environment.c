@@ -7,6 +7,7 @@
 
 #include "environment.h"
 #include "ai_retry.h"
+#include "session_memory.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -72,7 +73,15 @@ int aid_environment_apply(DaemonContext *daemon_context)
     replace_integer_environment(&daemon_context->runtime.max_ai_workers,"AID_MAX_AI_WORKERS");
     replace_integer_environment(&daemon_context->runtime.max_queued_requests,"AID_MAX_QUEUED_REQUESTS");
     replace_integer_environment(&daemon_context->runtime.max_listeners,"AID_MAX_LISTENERS");
-    replace_size_environment(&daemon_context->runtime.session_history_max,"AID_SESSION_HISTORY");
+    const char *memory_env_names[] = {"AID_SESSION_HISTORY", "AID_SESSION_HISTORY_TURNS", "AID_SESSION_HISTORY_ENABLED"};
+    const char *memory_settings[] = {"bytes", "turns", "enabled"};
+    for (size_t index = 0; index < 3; ++index) {
+        const char *value = getenv(memory_env_names[index]);
+        if (value && aid_session_memory_setting(daemon_context, memory_settings[index], value)) {
+            daemon_context_error(daemon_context, "invalid %s", memory_env_names[index]);
+            return -1;
+        }
+    }
     if (daemon_context->runtime.max_sessions < 1 || daemon_context->runtime.max_sessions > AID_MAX_SESSIONS) {
         daemon_context_error(daemon_context,"AID_MAX_SESSIONS must be between 1 and %d",AID_MAX_SESSIONS);
         return -1;
@@ -93,10 +102,6 @@ int aid_environment_apply(DaemonContext *daemon_context)
     }
     if (daemon_context->listeners.count > daemon_context->runtime.max_listeners) {
         daemon_context_error(daemon_context,"configured listeners (%d) exceeds AID_MAX_LISTENERS (%d)",daemon_context->listeners.count,daemon_context->runtime.max_listeners);
-        return -1;
-    }
-    if (daemon_context->runtime.session_history_max < 1024 || daemon_context->runtime.session_history_max > AID_SESSION_BUFFER_MAX) {
-        daemon_context_error(daemon_context,"AID_SESSION_HISTORY must be between 1024 and %u",AID_SESSION_BUFFER_MAX);
         return -1;
     }
 

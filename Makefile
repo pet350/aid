@@ -25,7 +25,7 @@ LDLIBS += -lldap -llber
 else ifneq ($(WITH_LDAP),0)
 $(error WITH_LDAP must be 0 or 1)
 endif
-SRC = src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
+SRC = common/conversation.c common/memory_protocol.c src/session_memory.c src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
 OBJ = $(SRC:.c=.o)
 DEP = $(OBJ:.o=.d) src/keygen.d src/crypt_tool.d
 BUILD_CONFIG = .aid-build-config
@@ -252,3 +252,13 @@ test-ldap: $(TARGET) $(KEYGEN)
 	$(PYTHON) tests/test_ldap.py ./$(TARGET) tests/build/test-ldap-crypto.so
 test: test-ldap
 endif
+
+.PHONY: test-memory-unit test-memory
+test-memory-unit:
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) $(MEMORY_TEST_SANITIZERS) -o tests/build/test-memory tests/test_memory.c common/conversation.c common/memory_protocol.c -lcrypto
+	./tests/build/test-memory
+test-memory: $(TARGET) $(KEYGEN) test-memory-unit
+	$(MAKE) -C clients/aid-text-client
+	$(PYTHON) tests/test_memory.py ./$(TARGET) clients/aid-text-client/aid-text-client
+test: test-memory

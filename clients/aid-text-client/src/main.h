@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <signal.h>
+#include "../../../common/conversation.h"
 
 #ifndef AID_TEXT_CLIENT_VERSION
 #define AID_TEXT_CLIENT_VERSION "development"
@@ -53,11 +54,19 @@ typedef struct {
     size_t count;
 } ClientLineEditor;
 
+typedef struct {
+    AidConversation history;
+    size_t max_turns, max_bytes, context_bytes;
+    bool enabled, negotiated;
+    const char *file_path; /* Explicit opt-in; plaintext owner-only file. */
+} ClientMemory;
+
 typedef struct AppContext {
     ClientConnection connection;
     ClientColors colors;
     ClientSession session;
     ClientLineEditor editor;
+    ClientMemory memory;
 } AppContext;
 
 extern volatile sig_atomic_t aid_stop_requested;

@@ -632,6 +632,10 @@ static int enqueue_buffered_request(DaemonContext *daemon_context, AidSession *s
     }
 
     int result = aid_session_manager_enqueue(daemon_context, session, decrypted_payload);
+    if (result == -3) {
+        aid_io_send_session(daemon_context, session, "% Invalid memory request or privileged session.");
+        result = 0;
+    }
     if (result == -2) {
         aid_io_send_session(daemon_context, session, "AID: request queue full; try again later.");
         result = 0;
@@ -780,6 +784,7 @@ static int service_udp(DaemonContext *daemon_context, AidListener *listener, int
             free(command_response);
         } else {
             int enqueue_result = aid_session_manager_enqueue(daemon_context, session, payload);
+            if (enqueue_result == -3) aid_io_send_session(daemon_context, session, "% Invalid memory request or privileged session.");
             if (enqueue_result == -2) aid_io_send_session(daemon_context, session, "AID: request queue full; try again later.");
         }
         free(decrypted_payload);

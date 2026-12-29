@@ -1,4 +1,4 @@
-# AID 0.5.1-plugin-dev9-fix1 — retry safety checkpoint
+# AID 0.5.1-memory-dev1 — bounded conversation memory
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -42,7 +42,9 @@ worker, setup, prompt-aware local test console and validation instructions.
 The standalone C [AID text client](clients/aid-text-client/README.md) is
 maintained here in `clients/aid-text-client/` with its own version, source,
 Makefile and tests. Its build is independent of the daemon and uses OpenSSL
-without GTK or GLib. Version 0.1.4 supports configurable terminal colors,
+without GTK or GLib. Build from the full repository (shared C memory modules
+are in `common/`). Version 0.1.5 supports optional extended conversation memory,
+configurable terminal colors,
 prompt-aware LDAP and local-password authentication, AID1 UDP and local UNIX
 sockets. Interactive /help appends the local client command reference,
 including /color and /colors, to the daemon response.
@@ -248,21 +250,72 @@ can be received as one logical request instead of one request per journal line.
 
 Each configured serial device has its own listener and its own session when traffic arrives. Serial requests use that listener's configured request terminator.
 
-## Session history
+## Conversation memory
 
-Each session keeps a bounded in-memory conversation history.
+AID retains complete user/assistant turns in bounded per-session RAM. Before
+appending a new successful turn, it evicts the oldest complete turns until
+both limits can be met. A single oversized turn is skipped, not truncated.
+Commands, failed provider requests and restricted LDAP-tool turns are not
+retained. History stays separate from the current request's auto-chunking.
 
-Default:
+Defaults (global settings in aid.conf, before named listener sections):
 
 ```ini
+session_history_enabled=true
 session_history_max=131072
+session_history_turns=32
 ```
 
-No database is involved.
+One turn means one user request and its successful assistant response.
+The byte limit includes allocated turn records and text buffers; it is not
+a token limit or a limit on total process RSS. At the defaults, 32 full
+session histories use at most 4 MiB of accounted history allocations,
+plus allocator overhead, worker stacks, provider buffers and other daemon
+resources. Limits: 1–4096 turns, 1024–16777216 bytes per session. The first
+limit reached wins. Disable memory to discard existing daemon histories.
 
-A client can therefore have a continuing conversation while another client has a completely separate conversation.
+```text
+/session memory
+/session memory clear
+/session memory set enabled true|false
+/session memory set turns 32
+/session memory set bytes 131072
+```
 
-History is intentionally owned by the session, not by the provider and not by the transport.
+The first two commands are available to ordinary clients and apply to their
+own session. The three set commands require privileged EXEC; they change
+global limits immediately, including trimming existing histories, but do
+not rewrite aid.conf. Debug logging reports turn/byte/eviction counts, not
+history contents. Idle UDP history is tied to the existing transport
+session; a changed UDP source port can create a new session.
+
+### Extended client memory (optional)
+
+The 0.1.5 text client can retain up to 500 complete turns or 4 MiB locally
+and send up to 8192 bytes of selected context per ordinary chat request.
+Selection uses recent turns and simple keyword matching against earlier
+turns. Context may help the AI recall an older fact, but is not guaranteed
+to include every fact. Use encrypted UDP or the trusted local UNIX socket.
+The client negotiates support; older daemons retain normal chat behavior.
+When enabled, the client's context replaces the daemon history for that
+request (rather than recursively appending it). No extra AI call, database,
+or plugin is required. Authentication and privileged chat are excluded
+from client memory. Session privilege is never restored from memory.
+
+```sh
+aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt --memory
+aid-text-client --socket /run/aid/aid.sock --memory-file "$HOME/aid-chat.memory"
+```
+
+The file is optional, owner-only and **plaintext at rest**. Use separate
+files for different conversations/servers, and do not record secrets in
+ordinary chat. AID1 itself lacks authentication and replay protection;
+use an independently protected network such as a VPN for remote access.
+See the [client README](clients/aid-text-client/README.md#extended-conversation-memory)
+for local commands, limits, persistence and restart behavior.
+
+Run `make PYTHON=python3.11 test-memory` for the offline rolling-history,
+protocol and real encrypted UDP integration tests.
 
 ## Concurrency
 
@@ -486,6 +539,8 @@ Global settings have `AID_*` environment equivalents. Named listeners can be ove
     --max-listeners N
     --listener-override NAME.FIELD=VALUE
     --session-history BYTES
+    --session-history-turns N
+    --session-history-enabled true|false
 
     --unix-socket PATH
     --udp-bind ADDRESS
@@ -526,6 +581,8 @@ AID_MAX_AI_WORKERS=8
 AID_MAX_QUEUED_REQUESTS=8
 AID_MAX_LISTENERS=32
 AID_SESSION_HISTORY=262144
+AID_SESSION_HISTORY_TURNS=64
+AID_SESSION_HISTORY_ENABLED=true
 AID_LISTENER_UDP_CLIENTS_PORT=5557
 AID_PROVIDER=gemini
 AID_MODEL=gemini-2.5-flash

@@ -16,6 +16,8 @@
 #include "help.h"
 #include "plugin_manager.h"
 #include "ai_retry.h"
+#include "session_memory.h"
+#include "../common/memory_protocol.h"
 #include <time.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -54,6 +56,8 @@ void aid_commands_usage(const char *program)
     printf("      --max-listeners N         Maximum configured listeners (1-32)\n");
     printf("      --listener-override SPEC  Override a named listener: NAME.FIELD=VALUE\n");
     printf("      --session-history BYTES   Maximum per-session conversation history\n");
+    printf("      --session-history-turns N Maximum complete conversation turns\n");
+    printf("      --session-history-enabled BOOL  Enable/disable session memory\n");
     printf("      --unix-socket PATH        UNIX socket path\n");
     printf("      --udp-bind ADDRESS        UDP bind address\n");
     printf("      --udp-port PORT           UDP port\n");
@@ -143,7 +147,7 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         OPT_MASTER_KEY, OPT_MAX_CHUNK, OPT_CHUNK_OVERLAP, OPT_RETRIES,
         OPT_RETRY_DELAY, OPT_MAX_SESSIONS, OPT_SESSION_HISTORY,
         OPT_MAX_AI_WORKERS, OPT_MAX_QUEUED_REQUESTS, OPT_MAX_LISTENERS, OPT_LISTENER_OVERRIDE,
-        OPT_PLUGINS, OPT_NO_PLUGINS, OPT_PLUGIN_DIRECTORY
+        OPT_PLUGINS, OPT_NO_PLUGINS, OPT_PLUGIN_DIRECTORY, OPT_MEMORY_TURNS, OPT_MEMORY_ENABLED
     };
 
     static const struct option long_options[] = {
@@ -179,6 +183,8 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         {"retry-delay", required_argument, 0, OPT_RETRY_DELAY},
         {"max-sessions", required_argument, 0, OPT_MAX_SESSIONS},
         {"session-history", required_argument, 0, OPT_SESSION_HISTORY},
+        {"session-history-turns", required_argument, 0, OPT_MEMORY_TURNS},
+        {"session-history-enabled", required_argument, 0, OPT_MEMORY_ENABLED},
         {"max-ai-workers", required_argument, 0, OPT_MAX_AI_WORKERS},
         {"max-queued-requests", required_argument, 0, OPT_MAX_QUEUED_REQUESTS},
         {"max-listeners", required_argument, 0, OPT_MAX_LISTENERS},
@@ -260,10 +266,11 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
                 return -1;
             }
             break;
-        case OPT_SESSION_HISTORY:
-            daemon_context->runtime.session_history_max=(size_t)strtoull(optarg,NULL,10);
-            if (daemon_context->runtime.session_history_max < 1024 || daemon_context->runtime.session_history_max > AID_SESSION_BUFFER_MAX) {
-                daemon_context_error(daemon_context,"--session-history must be between 1024 and %u",AID_SESSION_BUFFER_MAX);
+        case OPT_SESSION_HISTORY: case OPT_MEMORY_TURNS: case OPT_MEMORY_ENABLED:
+            if (aid_session_memory_setting(daemon_context,
+                    option_code == OPT_SESSION_HISTORY ? "bytes" :
+                    option_code == OPT_MEMORY_TURNS ? "turns" : "enabled", optarg)) {
+                daemon_context_error(daemon_context, "invalid session history option");
                 return -1;
             }
             break;
@@ -355,7 +362,11 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
 
     char *response = NULL;
 
-    if (!strcmp(command, "/help")) {
+    if (!strcmp(command, AID_MEMORY_QUERY)) {
+        response = strdup(AID_MEMORY_CAPABILITY);
+    } else if (!strncmp(payload, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX))) {
+        /* Validated and queued by the session manager, after authentication input handling. */
+    } else if (!strcmp(command, "/help")) {
         pthread_mutex_lock(&session->mutex);
         gboolean is_privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
         pthread_mutex_unlock(&session->mutex);
@@ -500,6 +511,21 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
             used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "%s", privilege_prompt(session));
         }
         response = strdup(buffer);
+    } else if (!strcmp(command, "/session memory")) {
+        response = aid_session_memory_status(daemon_context, session);
+    } else if (!strcmp(command, "/session memory clear")) {
+        aid_session_memory_clear(session);
+        response = command_response("Session memory cleared.\n%s", privilege_prompt(session));
+    } else if (!strncmp(command, "/session memory set ", 20)) {
+        pthread_mutex_lock(&session->mutex);
+        gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
+        pthread_mutex_unlock(&session->mutex);
+        char setting[16], value[32], trailing;
+        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.");
+        else if (sscanf(command + 20, "%15s %31s %c", setting, value, &trailing) != 2 ||
+                 aid_session_memory_setting(daemon_context, setting, value))
+            response = strdup("% Usage: /session memory set enabled <true|false>, bytes <1024-16777216>, turns <1-4096>");
+        else response = aid_session_memory_status(daemon_context, session);
     } else if (!strcmp(command, "/session")) {
         pthread_mutex_lock(&session->mutex);
         response = command_response("Session: %llu\nTransport: %s\nPrivilege: %s\nQueued requests: %zu\nCompleted: %llu\nFailed: %llu\n%s",

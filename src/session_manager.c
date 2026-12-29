@@ -7,6 +7,8 @@
 // 10/2026
 
 #include "session_manager.h"
+#include "session_memory.h"
+#include "../common/memory_protocol.h"
 #include "plugin_manager.h"
 #include "ai_provider.h"
 #include "io.h"
@@ -17,103 +19,6 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/socket.h>
-
-static char *build_session_prompt(AidSession *session, const char *request, size_t history_limit)
-{
-    pthread_mutex_lock(&session->mutex);
-
-    size_t request_length = strlen(request);
-    size_t history_length = session->conversation_length;
-    size_t history_offset = 0;
-
-    if (history_length > history_limit) {
-        history_offset = history_length - history_limit;
-        while (history_offset < history_length && session->conversation[history_offset] != '\n') {
-            history_offset++;
-        }
-        if (history_offset < history_length) history_offset++;
-    }
-
-    size_t selected_history_length = history_length - history_offset;
-    size_t total_length = selected_history_length + request_length + 128;
-    char *prompt = malloc(total_length);
-
-    if (prompt) {
-        size_t written = 0;
-        if (selected_history_length > 0) {
-            written += (size_t)snprintf(prompt + written, total_length - written,
-                                        "Conversation history:\n%.*s\n",
-                                        (int)selected_history_length,
-                                        session->conversation + history_offset);
-        }
-        snprintf(prompt + written, total_length - written,
-                 "User request:\n%s", request);
-    }
-
-    pthread_mutex_unlock(&session->mutex);
-    return prompt;
-}
-
-static void append_conversation(AidSession *session,
-                                const char *request,
-                                const char *response,
-                                size_t maximum_history)
-{
-    size_t request_length = strlen(request);
-    size_t response_length = strlen(response);
-    size_t addition_length = request_length + response_length + 32;
-
-    pthread_mutex_lock(&session->mutex);
-
-    size_t required_length = session->conversation_length + addition_length + 1;
-    if (required_length > session->conversation_capacity) {
-        size_t new_capacity = session->conversation_capacity ? session->conversation_capacity : 1024;
-        while (new_capacity < required_length) new_capacity *= 2;
-        if (new_capacity > maximum_history + 1) new_capacity = maximum_history + 1;
-
-        if (new_capacity > session->conversation_capacity) {
-            char *new_conversation = realloc(session->conversation, new_capacity);
-            if (new_conversation) {
-                session->conversation = new_conversation;
-                session->conversation_capacity = new_capacity;
-            }
-        }
-    }
-
-    if (session->conversation && session->conversation_capacity > session->conversation_length + 1) {
-        size_t available = session->conversation_capacity - session->conversation_length;
-        int written = snprintf(session->conversation + session->conversation_length,
-                               available,
-                               "USER:\n%s\nASSISTANT:\n%s\n",
-                               request, response);
-        if (written > 0) {
-            size_t stored_length = (size_t)written;
-            if (stored_length >= available) stored_length = available - 1;
-            session->conversation_length += stored_length;
-        }
-    }
-
-    if (session->conversation_length > maximum_history) {
-        size_t discard_length = session->conversation_length - maximum_history;
-        size_t newline_offset = 0;
-        while (discard_length + newline_offset < session->conversation_length &&
-               session->conversation[discard_length + newline_offset] != '\n') {
-            newline_offset++;
-        }
-        discard_length += newline_offset < session->conversation_length ? newline_offset + 1 : 0;
-        if (discard_length >= session->conversation_length) {
-            session->conversation_length = 0;
-            session->conversation[0] = '\0';
-        } else {
-            memmove(session->conversation,
-                    session->conversation + discard_length,
-                    session->conversation_length - discard_length + 1);
-            session->conversation_length -= discard_length;
-        }
-    }
-
-    pthread_mutex_unlock(&session->mutex);
-}
 
 static void update_global_retry_count(DaemonContext *daemon_context, guint64 retries_before, guint64 retries_after)
 {
@@ -196,7 +101,9 @@ static void *session_worker(void *argument)
 
         char *response = NULL;
         char *provider_prompt = NULL;
+        uint64_t memory_generation = 0;
         gboolean restricted_turn = FALSE;
+        gboolean memory_response = FALSE;
         if (request->plugin_request) {
             gboolean success = FALSE;
             if (acquire_ai_worker_slot(daemon_context)) {
@@ -217,8 +124,12 @@ static void *session_worker(void *argument)
             else daemon_context->stats.failed_requests++;
             pthread_mutex_unlock(&daemon_context->stats.mutex);
         } else {
-            provider_prompt = build_session_prompt(session, request->payload,
-                                                    daemon_context->runtime.session_history_max);
+            provider_prompt = aid_session_memory_snapshot(daemon_context, session, &memory_generation);
+            if (request->client_context && provider_prompt) {
+                // Client-owned context replaces (not duplicates) the daemon's snapshot.
+                free(provider_prompt);
+                provider_prompt = strdup(request->client_context);
+            }
         }
         if (request->plugin_request) {
             /* Local plugin output does not enter conversation history. */
@@ -239,7 +150,7 @@ static void *session_worker(void *argument)
 
             guint64 retries_before = worker_context.retry.total_retries;
             if (acquire_ai_worker_slot(daemon_context)) {
-                response = aid_provider_send(&worker_context, session, provider_prompt,
+                response = aid_provider_send(&worker_context, session, request->payload, provider_prompt,
                                              request->privileged_at_enqueue,
                                              request->auth_generation, &restricted_turn);
                 release_ai_worker_slot(daemon_context);
@@ -270,10 +181,9 @@ static void *session_worker(void *argument)
                 daemon_context->stats.failed_requests++;
                 pthread_mutex_unlock(&daemon_context->stats.mutex);
             } else {
-                if (!restricted_turn) append_conversation(session,
-                                    request->payload,
-                                    response,
-                                    daemon_context->runtime.session_history_max);
+                if (!restricted_turn)
+                    aid_session_memory_append(daemon_context, session, request, response, memory_generation);
+                memory_response = request->client_context && !restricted_turn;
                 pthread_mutex_lock(&session->mutex);
                 session->requests_completed++;
                 pthread_mutex_unlock(&session->mutex);
@@ -294,6 +204,13 @@ static void *session_worker(void *argument)
         }
         free(provider_prompt);
 
+        if (response && memory_response) {
+            char *framed = NULL;
+            if (asprintf(&framed, "%s%s", AID_MEMORY_OK, response) >= 0) {
+                free(response);
+                response = framed;
+            }
+        }
         if (response) {
             int send_result = restricted_turn
                 ? aid_io_send_restricted(daemon_context, session, response, request->auth_generation)
@@ -316,6 +233,7 @@ static void *session_worker(void *argument)
             free(response);
         }
 
+        free(request->client_context);
         free(request->payload);
         free(request);
 
@@ -329,6 +247,7 @@ static void *session_worker(void *argument)
     pthread_mutex_lock(&session->mutex);
     int session_client_fd = session->client_fd;
     AidIoType session_transport_type = session->transport_type;
+    aid_conversation_clear(&session->memory.history);
     session->active = FALSE;
     session->connection_open = FALSE;
     session->owner_context = NULL;
@@ -436,8 +355,8 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
     session->request_head = NULL;
     session->request_tail = NULL;
     session->queued_requests = 0;
-    session->conversation_length = 0;
-    if (session->conversation) session->conversation[0] = '\0';
+    aid_conversation_clear(&session->memory.history);
+    memset(&session->memory, 0, sizeof(session->memory));
     session->requests_received = 0;
     session->requests_completed = 0;
     session->requests_failed = 0;
@@ -485,8 +404,15 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
 
     AidRequest *request = calloc(1, sizeof(*request));
     if (!request) return -1;
-    request->plugin_request = aid_plugins_is_command(daemon_context, payload);
-    request->payload = strdup(payload);
+    if (!strncmp(payload, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX))) {
+        if (aid_memory_decode(payload, &request->client_context, &request->payload)) {
+            free(request);
+            return -3;
+        }
+    } else {
+        request->plugin_request = aid_plugins_is_command(daemon_context, payload);
+        request->payload = strdup(payload);
+    }
     if (!request->payload) {
         free(request);
         return -1;
@@ -495,6 +421,7 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
     pthread_mutex_lock(&session->mutex);
     if (!session->active || session->stopping) {
         pthread_mutex_unlock(&session->mutex);
+        free(request->client_context);
         free(request->payload);
         free(request);
         return -1;
@@ -502,11 +429,19 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
 
     if (session->queued_requests >= (size_t)daemon_context->runtime.max_queued_requests) {
         pthread_mutex_unlock(&session->mutex);
+        free(request->client_context);
         free(request->payload);
         free(request);
         return -2;
     }
 
+    if (request->client_context && session->privilege_level != AID_PRIVILEGE_USER) {
+        pthread_mutex_unlock(&session->mutex);
+        free(request->client_context);
+        free(request->payload);
+        free(request);
+        return -3;
+    }
     request->privileged_at_enqueue = session->privilege_level == AID_PRIVILEGE_ENABLE;
     request->auth_generation = session->auth.generation;
     request->request_id = ++session->next_request_id;
@@ -542,9 +477,9 @@ void aid_session_close(DaemonContext *daemon_context, AidSession *session)
 
 void aid_session_manager_start(DaemonContext *daemon_context)
 {
-    AID_INFO(daemon_context, "SESSION", "session manager ready max_sessions=%d history_max=%zu",
+    AID_INFO(daemon_context, "SESSION", "session manager ready max_sessions=%d history_max=%zu history_turns=%zu",
              daemon_context->runtime.max_sessions,
-             daemon_context->runtime.session_history_max);
+             daemon_context->memory.max_bytes, daemon_context->memory.max_turns);
 }
 
 void aid_session_manager_wait(DaemonContext *daemon_context)

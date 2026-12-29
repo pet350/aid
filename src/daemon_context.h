@@ -17,6 +17,7 @@
 #include <pthread.h>
 #include <time.h>
 #include "aid_types.h"
+#include "../common/conversation.h"
 #include "../include/aid_plugin.h"
 
 #define AID_MAX_PLUGINS 32
@@ -28,6 +29,8 @@
 #define AID_DEFAULT_QUEUED_REQUESTS 8
 #define AID_SESSION_BUFFER_MAX (16U * 1024U * 1024U)
 #define AID_DEFAULT_HISTORY_MAX (128U * 1024U)
+#define AID_DEFAULT_HISTORY_TURNS 32U
+#define AID_MAX_HISTORY_TURNS 4096U
 
 typedef enum {
     AID_IO_UNIX,
@@ -49,8 +52,19 @@ typedef struct {
     gboolean max_ai_workers_explicit;
     gint max_queued_requests;
     gint max_listeners;
-    size_t session_history_max;
 } AidRuntime;
+
+typedef struct {
+    pthread_mutex_t mutex;
+    gboolean enabled;
+    size_t max_bytes;
+    size_t max_turns;
+} AidMemoryConfig;
+
+typedef struct {
+    AidConversation history;
+    uint64_t generation;
+} AidSessionMemory;
 
 typedef struct {
     atomic_int configured_level;
@@ -159,6 +173,7 @@ typedef struct {
 typedef struct AidRequest {
     guint64 request_id;
     gchar *payload;
+    char *client_context; /* Non-NULL for a v1 client-owned context request. */
     gboolean plugin_request;
     gboolean privileged_at_enqueue;
     struct AidRequest *next;
@@ -219,9 +234,7 @@ typedef struct AidSession {
     size_t input_length;
     size_t input_capacity;
 
-    gchar *conversation;
-    size_t conversation_length;
-    size_t conversation_capacity;
+    AidSessionMemory memory;
 
     guint64 requests_received;
     guint64 requests_completed;
@@ -322,6 +335,7 @@ typedef struct {
 
 struct DaemonContext {
     AidRuntime runtime;
+    AidMemoryConfig memory;
     AidLogging logging;
     AidFiles files;
     AidProvider provider;
