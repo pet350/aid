@@ -54,8 +54,27 @@ typedef struct {
     size_t count;
 } ClientLineEditor;
 
+#define AID_FACT_MAX 64U
+#define AID_FACT_TEXT_MAX 512U
+#define AID_FACT_ID_MAX 1000000000U
+typedef struct {
+    size_t id;
+    char text[AID_FACT_TEXT_MAX + 1];
+} ClientFact;
+
+typedef struct {
+    ClientFact entries[AID_FACT_MAX];
+    size_t count, next_id;
+} ClientFacts;
+
 typedef struct {
     AidConversation history;
+    struct {
+        char *text;
+        bool automatic;
+        uint64_t last_attempt_turn;
+    } summary;
+    ClientFacts facts;
     size_t max_turns, max_bytes, context_bytes;
     bool enabled, negotiated;
     const char *file_path; /* Explicit opt-in; plaintext owner-only file. */

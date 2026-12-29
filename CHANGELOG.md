@@ -1,3 +1,19 @@
+## 0.5.1-memory-dev2 (working conversation memory)
+
+- Add default-off bounded daemon summaries with configurable threshold and
+  byte cap, CLI/env/config and privileged EXEC settings. Use the existing
+  worker slot, no tools/chunking/retries, commit only successful summaries.
+  Exclude privileged turns; preserve normal FIFO fallback on errors.
+- Text client 0.1.6: optional automatic or explicit client summaries,
+  64 remembered facts with stable IDs, local search/forget/list commands.
+  Keep summaries and facts within the existing outgoing context budget.
+- Versioned summary protocol independent of AID1, restricted to encrypted
+  UDP/local UNIX and user EXEC. Prior memory clients remain compatible.
+- Owner-only transcript format 2 persists summaries and facts, and still
+  reads/writes raw-only format 1. Clear removes all local layers.
+- Regression coverage for policy, failure/cooldown, isolation, old-turn
+  compression, persistent facts, malformed files, and protected transport.
+
 ## 0.5.1-memory-dev1 (conversation memory development)
 
 - Fix saturated rolling history: evict complete oldest turns before allocating

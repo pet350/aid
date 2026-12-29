@@ -50,6 +50,12 @@ static const char client_help[] =
     "                        Set color mode\n"
     "  /colors --help        Show color command usage\n"
     "  /memory [status|on|off|clear|save|load]  Manage extended conversation memory\n"
+    "  /memory summary       Show local summary\n"
+    "  /memory summarize     Explicitly summarize older turns (one AI call)\n"
+    "  /memory remember TEXT Save an explicit fact\n"
+    "  /memory forget ID     Remove a remembered fact\n"
+    "  /memory search TEXT   Find remembered facts or recent transcript matches\n"
+    "  /memory facts         List explicit facts\n"
     "  /quit, /exit           Exit the text client\n"
     "  Color values: named colors or #RRGGBB; /color is an alias for /colors.\n"
     "  Local changes apply to the current client session only.";
@@ -71,6 +77,7 @@ static void print_usage(const char *program_name)
     puts("      --error-color COLOR");
     puts("      --color auto|always|never");
     puts("      --memory          Enable extended conversation memory (encrypted UDP or UNIX)");
+    puts("      --memory-summary  Enable opt-in automatic AI summaries (requires server support)");
     puts("      --memory-file PATH   Load and save an explicit owner-only plaintext chat file");
     puts("      --memory-turns N  Local history turn limit (1-4096)");
     puts("      --memory-bytes N  Local history byte limit (1024-16777216)");
@@ -100,7 +107,7 @@ static int parse_options(AppContext *app, int argc, char **argv)
     enum {
         OPT_ENCRYPT = 1000, OPT_PLAIN, OPT_HELP, OPT_SOCKET, OPT_LEGACY_LDAP,
         OPT_PROMPT_COLOR, OPT_INPUT_COLOR, OPT_OUTPUT_COLOR, OPT_ERROR_COLOR,
-        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE
+        OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE, OPT_MEMORY_SUMMARY
     };
     static const struct option options[] = {
         {"host", required_argument, NULL, 'h'},
@@ -121,6 +128,7 @@ static int parse_options(AppContext *app, int argc, char **argv)
         {"memory", no_argument, NULL, OPT_MEMORY},
         {"no-memory", no_argument, NULL, OPT_NO_MEMORY},
         {"memory-file", required_argument, NULL, OPT_MEMORY_FILE},
+        {"memory-summary", no_argument, NULL, OPT_MEMORY_SUMMARY},
         {"memory-turns", required_argument, NULL, OPT_MEMORY_TURNS},
         {"memory-bytes", required_argument, NULL, OPT_MEMORY_BYTES},
         {"context-bytes", required_argument, NULL, OPT_CONTEXT_BYTES},
@@ -156,6 +164,7 @@ static int parse_options(AppContext *app, int argc, char **argv)
             break;
         case OPT_COLOR_MODE: color_result = aid_color_mode_set(app, optarg); break;
         case OPT_MEMORY: app->memory.enabled = true; break;
+        case OPT_MEMORY_SUMMARY: app->memory.enabled = true; app->memory.summary.automatic = true; break;
         case OPT_MEMORY_FILE: app->memory.enabled = true; app->memory.file_path = optarg; break;
         case OPT_NO_MEMORY: app->memory.enabled = false; break;
         case OPT_MEMORY_TURNS: case OPT_MEMORY_BYTES: case OPT_CONTEXT_BYTES:

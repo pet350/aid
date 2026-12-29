@@ -124,12 +124,12 @@ static void *session_worker(void *argument)
             else daemon_context->stats.failed_requests++;
             pthread_mutex_unlock(&daemon_context->stats.mutex);
         } else {
-            provider_prompt = aid_session_memory_snapshot(daemon_context, session, &memory_generation);
-            if (request->client_context && provider_prompt) {
-                // Client-owned context replaces (not duplicates) the daemon's snapshot.
-                free(provider_prompt);
-                provider_prompt = strdup(request->client_context);
-            }
+            if (request->client_context || request->summary_request) {
+                pthread_mutex_lock(&session->mutex);
+                memory_generation = session->memory.generation;
+                pthread_mutex_unlock(&session->mutex);
+                provider_prompt = strdup(request->client_context ? request->client_context : "");
+            } else provider_prompt = aid_session_memory_snapshot(daemon_context, session, &memory_generation, !request->privileged_at_enqueue);
         }
         if (request->plugin_request) {
             /* Local plugin output does not enter conversation history. */
@@ -150,9 +150,20 @@ static void *session_worker(void *argument)
 
             guint64 retries_before = worker_context.retry.total_retries;
             if (acquire_ai_worker_slot(daemon_context)) {
-                response = aid_provider_send(&worker_context, session, request->payload, provider_prompt,
-                                             request->privileged_at_enqueue,
-                                             request->auth_generation, &restricted_turn);
+                if (request->summary_request) {
+                    response = aid_session_memory_client_summary(daemon_context, session, &worker_context, request);
+                } else {
+                    if (aid_session_memory_compact(daemon_context, session, &worker_context, request)) {
+                        uint64_t refreshed_generation;
+                        char *refreshed = aid_session_memory_snapshot(daemon_context, session, &refreshed_generation, true);
+                        free(provider_prompt);
+                        provider_prompt = refreshed;
+                    }
+                    if (provider_prompt)
+                        response = aid_provider_send(&worker_context, session, request->payload, provider_prompt,
+                                                     request->privileged_at_enqueue,
+                                                     request->auth_generation, &restricted_turn);
+                }
                 release_ai_worker_slot(daemon_context);
             } else {
                 worker_context.error.last_error = strdup("AID is shutting down");
@@ -181,14 +192,15 @@ static void *session_worker(void *argument)
                 daemon_context->stats.failed_requests++;
                 pthread_mutex_unlock(&daemon_context->stats.mutex);
             } else {
-                if (!restricted_turn)
+                if (!restricted_turn && !request->summary_request)
                     aid_session_memory_append(daemon_context, session, request, response, memory_generation);
                 memory_response = request->client_context && !restricted_turn;
+                bool success = !request->summary_request || !strncmp(response, AID_SUMMARY_OK, strlen(AID_SUMMARY_OK));
                 pthread_mutex_lock(&session->mutex);
-                session->requests_completed++;
+                if (success) session->requests_completed++; else session->requests_failed++;
                 pthread_mutex_unlock(&session->mutex);
                 pthread_mutex_lock(&daemon_context->stats.mutex);
-                daemon_context->stats.successful_requests++;
+                if (success) daemon_context->stats.successful_requests++; else daemon_context->stats.failed_requests++;
                 pthread_mutex_unlock(&daemon_context->stats.mutex);
             }
 
@@ -248,6 +260,8 @@ static void *session_worker(void *argument)
     int session_client_fd = session->client_fd;
     AidIoType session_transport_type = session->transport_type;
     aid_conversation_clear(&session->memory.history);
+    free(session->memory.summary.text);
+    session->memory.summary.text = NULL;
     session->active = FALSE;
     session->connection_open = FALSE;
     session->owner_context = NULL;
@@ -356,6 +370,8 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
     session->request_tail = NULL;
     session->queued_requests = 0;
     aid_conversation_clear(&session->memory.history);
+    free(session->memory.summary.text);
+    session->memory.summary.text = NULL;
     memset(&session->memory, 0, sizeof(session->memory));
     session->requests_received = 0;
     session->requests_completed = 0;
@@ -404,7 +420,18 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
 
     AidRequest *request = calloc(1, sizeof(*request));
     if (!request) return -1;
-    if (!strncmp(payload, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX))) {
+    if (!strncmp(payload, AID_SUMMARY_PREFIX, strlen(AID_SUMMARY_PREFIX))) {
+        // This entry point is called by the I/O loop. No plaintext UDP or serial.
+        bool allowed = session->transport_type == AID_IO_UNIX ||
+            (session->transport_type == AID_IO_UDP && session->listener_index >= 0 &&
+             session->listener_index < daemon_context->listeners.count &&
+             daemon_context->listeners.entries[session->listener_index].encryption_enabled);
+        if (!allowed || aid_summary_decode(payload, &request->payload)) {
+            free(request);
+            return -3;
+        }
+        request->summary_request = TRUE;
+    } else if (!strncmp(payload, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX))) {
         if (aid_memory_decode(payload, &request->client_context, &request->payload)) {
             free(request);
             return -3;
@@ -435,7 +462,7 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
         return -2;
     }
 
-    if (request->client_context && session->privilege_level != AID_PRIVILEGE_USER) {
+    if ((request->client_context || request->summary_request) && session->privilege_level != AID_PRIVILEGE_USER) {
         pthread_mutex_unlock(&session->mutex);
         free(request->client_context);
         free(request->payload);

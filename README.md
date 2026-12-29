@@ -1,4 +1,4 @@
-# AID 0.5.1-memory-dev1 — bounded conversation memory
+# AID 0.5.1-memory-dev2 — bounded conversation memory and summaries
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -43,7 +43,7 @@ The standalone C [AID text client](clients/aid-text-client/README.md) is
 maintained here in `clients/aid-text-client/` with its own version, source,
 Makefile and tests. Its build is independent of the daemon and uses OpenSSL
 without GTK or GLib. Build from the full repository (shared C memory modules
-are in `common/`). Version 0.1.5 supports optional extended conversation memory,
+are in `common/`). Version 0.1.6 supports optional extended conversation memory,
 configurable terminal colors,
 prompt-aware LDAP and local-password authentication, AID1 UDP and local UNIX
 sockets. Interactive /help appends the local client command reference,
@@ -289,21 +289,71 @@ not rewrite aid.conf. Debug logging reports turn/byte/eviction counts, not
 history contents. Idle UDP history is tied to the existing transport
 session; a changed UDP source port can create a new session.
 
+### Optional AI-powered rolling summaries
+
+For longer conversations, enable the independent summary budget:
+
+```ini
+memory_summary_enabled=false
+memory_summary_threshold=24
+memory_summary_max=8192
+```
+
+Off by default: enabling this setting permits extra AI provider calls.
+On an ordinary daemon-owned conversation, when there are at least two
+complete turns and the configured threshold (or 75% of the raw history byte
+limit) is reached, the current session worker attempts to summarize up to
+half of the oldest complete turns into a compact working summary. It
+includes the previous summary in the new summary request, limits input to
+32 KiB, excludes privileged turns and uses no plugins, auto-chunking or
+additional retries. It removes the selected old turns only after a valid
+summary succeeds. A failed attempt leaves normal FIFO retention in effect
+and waits for eight new retained turns before attempting again.
+
+The summary has a separate hard storage cap (256–8192 bytes, default
+8192; up to 256 KiB across 32 sessions). The raw history cap still applies.
+The summary is supplied before the recent raw turns on ordinary requests,
+not on privileged requests or requests with client-owned context. A very
+large or privileged oldest turn can prevent compaction until FIFO eviction.
+Summary text is model-generated and potentially incomplete; not durable
+factual truth. It is not logged, and user secrets should never enter chat.
+
+```text
+/session memory
+/session memory summary
+/session memory clear
+/session memory set summary-enabled true
+/session memory set summary-threshold 24
+/session memory set summary-bytes 8192
+```
+
+The set commands are privileged and session-wide configuration still
+applies to all sessions. Clearing history clears its summary; disabling
+summaries discards existing daemon summaries. CLI:
+`--memory-summary-enabled BOOL`, `--memory-summary-threshold N`,
+`--memory-summary-max BYTES`. Environment (highest precedence):
+`AID_MEMORY_SUMMARY_ENABLED`, `AID_MEMORY_SUMMARY_THRESHOLD`,
+`AID_MEMORY_SUMMARY_MAX`. Threshold range 2–4096.
+Summarization and the ordinary reply are sequential calls within the
+existing AI-worker slot: opt in only when extra latency/quota is acceptable.
+
 ### Extended client memory (optional)
 
-The 0.1.5 text client can retain up to 500 complete turns or 4 MiB locally
+The 0.1.6 text client can retain up to 500 complete turns or 4 MiB locally
 and send up to 8192 bytes of selected context per ordinary chat request.
 Selection uses recent turns and simple keyword matching against earlier
 turns. Context may help the AI recall an older fact, but is not guaranteed
 to include every fact. Use encrypted UDP or the trusted local UNIX socket.
 The client negotiates support; older daemons retain normal chat behavior.
 When enabled, the client's context replaces the daemon history for that
-request (rather than recursively appending it). No extra AI call, database,
-or plugin is required. Authentication and privileged chat are excluded
+request (rather than recursively appending it). Ordinary keyword recall requires no extra AI call, database,
+or plugin. Optional client summarization uses the same summary policy, a
+separate versioned request and a 2048-byte summary limit; explicit facts
+are kept separately and may be recalled without additional provider calls. Authentication and privileged chat are excluded
 from client memory. Session privilege is never restored from memory.
 
 ```sh
-aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt --memory
+aid-text-client --host aid.example.org --port 5556 --encrypt --memory
 aid-text-client --socket /run/aid/aid.sock --memory-file "$HOME/aid-chat.memory"
 ```
 
@@ -541,6 +591,9 @@ Global settings have `AID_*` environment equivalents. Named listeners can be ove
     --session-history BYTES
     --session-history-turns N
     --session-history-enabled true|false
+    --memory-summary-enabled BOOL
+    --memory-summary-threshold N
+    --memory-summary-max BYTES
 
     --unix-socket PATH
     --udp-bind ADDRESS
@@ -583,6 +636,9 @@ AID_MAX_LISTENERS=32
 AID_SESSION_HISTORY=262144
 AID_SESSION_HISTORY_TURNS=64
 AID_SESSION_HISTORY_ENABLED=true
+AID_MEMORY_SUMMARY_ENABLED=false
+AID_MEMORY_SUMMARY_THRESHOLD=24
+AID_MEMORY_SUMMARY_MAX=8192
 AID_LISTENER_UDP_CLIENTS_PORT=5557
 AID_PROVIDER=gemini
 AID_MODEL=gemini-2.5-flash

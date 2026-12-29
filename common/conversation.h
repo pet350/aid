@@ -9,6 +9,7 @@
 typedef struct AidConversationTurn {
     struct AidConversationTurn *next, *previous;
     size_t length;
+    bool private_turn; /* Excluded from automatic summarization. */
     char text[];
 } AidConversationTurn;
 
@@ -24,6 +25,10 @@ bool aid_conversation_append(AidConversation *history, const char *request,
                              const char *response, size_t max_bytes, size_t max_turns);
 bool aid_conversation_import(AidConversation *history, const char *text, size_t length,
                              size_t max_bytes, size_t max_turns);
+/* Snapshot a complete oldest prefix, excluding private turns. */
+char *aid_conversation_prefix(const AidConversation *history, size_t max_bytes,
+                              size_t max_turns, size_t *selected);
+void aid_conversation_discard(AidConversation *history, size_t count);
 char *aid_conversation_context(const AidConversation *history, size_t max_bytes);
 char *aid_conversation_recall(const AidConversation *history, size_t max_bytes, const char *query);
 int aid_memory_parse_size(const char *text, size_t minimum, size_t maximum, size_t *result);

@@ -1,20 +1,21 @@
 #include "memory_protocol.h"
 #include <openssl/evp.h>
 #include <ctype.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-char *aid_memory_encode(const char *context, const char *request)
+static char *encode(const char *prefix, const char *context, const char *request)
 {
     size_t length = strlen(context), request_length = strlen(request);
     if (length > AID_MEMORY_CONTEXT_MAX || request_length > 16U * 1024U * 1024U) return NULL;
     size_t encoded_length = length ? 4 * ((length + 2) / 3) : 1;
-    size_t total = strlen(AID_MEMORY_PREFIX) + encoded_length + 1 + request_length + 1;
+    size_t total = strlen(prefix) + encoded_length + 1 + request_length + 1;
     char *packet = malloc(total);
     if (!packet) return NULL;
-    char *encoded = packet + strlen(AID_MEMORY_PREFIX);
-    memcpy(packet, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX));
+    char *encoded = packet + strlen(prefix);
+    memcpy(packet, prefix, strlen(prefix));
     if (length) EVP_EncodeBlock((unsigned char *)encoded, (const unsigned char *)context, (int)length);
     else *encoded = '-';
     encoded[encoded_length] = ' ';
@@ -22,12 +23,12 @@ char *aid_memory_encode(const char *context, const char *request)
     return packet;
 }
 
-int aid_memory_decode(const char *packet, char **context, char **request)
+static int decode(const char *prefix, const char *packet, char **context, char **request)
 {
     *context = NULL;
     *request = NULL;
-    if (strncmp(packet, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX))) return -1;
-    const char *encoded = packet + strlen(AID_MEMORY_PREFIX);
+    if (strncmp(packet, prefix, strlen(prefix))) return -1;
+    const char *encoded = packet + strlen(prefix);
     const char *separator = strchr(encoded, ' ');
     if (!separator) return -1;
     size_t length = (size_t)(separator - encoded);
@@ -60,5 +61,27 @@ int aid_memory_decode(const char *packet, char **context, char **request)
     if (!*context) return -1;
     *request = strdup(query);
     if (!*request) { free(*context); *context = NULL; return -1; }
+    return 0;
+}
+
+char *aid_memory_encode(const char *context, const char *request)
+{
+    return encode(AID_MEMORY_PREFIX, context, request);
+}
+int aid_memory_decode(const char *packet, char **context, char **request)
+{
+    return decode(AID_MEMORY_PREFIX, packet, context, request);
+}
+char *aid_summary_encode(const char *context)
+{
+    return encode(AID_SUMMARY_PREFIX, context, "summarize");
+}
+int aid_summary_decode(const char *packet, char **context)
+{
+    char *command = NULL;
+    if (decode(AID_SUMMARY_PREFIX, packet, context, &command)) return -1;
+    bool valid = **context && !strcmp(command, "summarize");
+    free(command);
+    if (!valid) { free(*context); *context = NULL; return -1; }
     return 0;
 }

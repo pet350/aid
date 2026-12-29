@@ -246,9 +246,15 @@ int aid_config_load(DaemonContext *dc, const char *path)
         else if (!strcasecmp(config_key,"max_listeners")) dc->runtime.max_listeners=atoi(config_value);
         else if (!strcasecmp(config_key,"session_history_max") ||
                  !strcasecmp(config_key,"session_history_turns") ||
-                 !strcasecmp(config_key,"session_history_enabled")) {
+                 !strcasecmp(config_key,"session_history_enabled") ||
+                 !strcasecmp(config_key,"memory_summary_enabled") ||
+                 !strcasecmp(config_key,"memory_summary_threshold") ||
+                 !strcasecmp(config_key,"memory_summary_max")) {
             const char *setting = !strcasecmp(config_key,"session_history_max") ? "bytes" :
-                !strcasecmp(config_key,"session_history_turns") ? "turns" : "enabled";
+                !strcasecmp(config_key,"session_history_turns") ? "turns" :
+                !strcasecmp(config_key,"session_history_enabled") ? "enabled" :
+                !strcasecmp(config_key,"memory_summary_enabled") ? "summary-enabled" :
+                !strcasecmp(config_key,"memory_summary_threshold") ? "summary-threshold" : "summary-bytes";
             if (aid_session_memory_setting(dc, setting, config_value)) {
                 daemon_context_error(dc, "config:%d: invalid %s", line_number, config_key);
                 fclose(config_file);
@@ -384,6 +390,8 @@ void aid_config_dump(const DaemonContext *dc)
     printf("runtime.max_listeners=%d\n",dc->runtime.max_listeners);
     printf("runtime.session_history_max=%zu\n",dc->memory.max_bytes);
     printf("memory.enabled=%s\nmemory.max_turns=%zu\n", dc->memory.enabled ? "true" : "false", dc->memory.max_turns);
+    printf("memory.summary.enabled=%s\nmemory.summary.threshold=%zu\nmemory.summary.max_bytes=%zu\n",
+           dc->memory.summary.enabled ? "true" : "false", dc->memory.summary.threshold, dc->memory.summary.max_bytes);
     printf("io.type=%s\n",io);
     printf("io.unix_socket=%s\n",dc->io.unix_path?dc->io.unix_path:"");
     printf("io.udp_bind=%s\n",dc->io.bind_address?dc->io.bind_address:"");

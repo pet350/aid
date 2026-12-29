@@ -12,6 +12,10 @@ max_listeners=32
 session_history_enabled=true
 session_history_max=131072
 session_history_turns=32
+# Optional, costs extra AI requests (no retries or tool calls).
+memory_summary_enabled=false
+memory_summary_threshold=24
+memory_summary_max=8192
 pid_file=/run/aid/aid.pid
 log_file=/run/aid/aid.log
 

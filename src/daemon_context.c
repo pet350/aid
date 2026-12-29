@@ -50,6 +50,8 @@ void daemon_context_init(DaemonContext *daemon_context)
     daemon_context->memory.enabled = TRUE;
     daemon_context->memory.max_bytes = AID_DEFAULT_HISTORY_MAX;
     daemon_context->memory.max_turns = AID_DEFAULT_HISTORY_TURNS;
+    daemon_context->memory.summary.threshold = 24;
+    daemon_context->memory.summary.max_bytes = 8192;
 
     daemon_context->provider.provider = strdup("gemini");
     daemon_context->provider.model = strdup("gemini-2.5-flash");
@@ -140,6 +142,7 @@ void daemon_context_free(DaemonContext *daemon_context)
         free_requests(session);
         free(session->input_buffer);
         aid_conversation_clear(&session->memory.history);
+        free(session->memory.summary.text);
         pthread_cond_destroy(&session->condition);
         pthread_mutex_destroy(&session->mutex);
     }

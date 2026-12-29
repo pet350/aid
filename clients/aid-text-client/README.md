@@ -1,4 +1,4 @@
-# AID Text Client 0.1.5
+# AID Text Client 0.1.6
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -35,11 +35,11 @@ Encrypted UDP (AID1) remains the default. Supply the shared transport key
 via AID_MASTER_KEY or the existing --key option (the latter may be exposed
 in shell history and process listings).
 
-    aid-text-client --host jakku.gigaware.lan --port 5556 --timeout 30 --encrypt
+    aid-text-client --host aid.example.org --port 5556 --timeout 30 --encrypt
 
 Plaintext UDP for ordinary chat and command testing:
 
-    aid-text-client --host jakku.gigaware.lan --port 5555 --timeout 30 --no-encrypt
+    aid-text-client --host aid.example.org --port 5555 --timeout 30 --no-encrypt
 
 Local UNIX socket (no AID1 encryption, default newline framing):
 
@@ -71,7 +71,7 @@ of recent and keyword-relevant older turns, replacing the daemon's context
 for that request. This also works if the daemon accepts a new UDP session
 with a changed source port. No session identity or privileges are restored.
 
-    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt --memory
+    aid-text-client --host aid.example.org --port 5556 --encrypt --memory
 
 | Option | Default | Range |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ skipped. The context budget is separate from storage and may be reduced to
 fit a UDP packet; a zero context budget sends no past turns. The current
 request is separate. Keyword selection is a lightweight heuristic, not
 semantic search or model-generated summaries. An older fact is not
-guaranteed to be selected. No extra provider calls are used.
+guaranteed to be selected. Ordinary keyword recall uses no extra provider calls.
 The client negotiates the memory protocol with the daemon and uses normal
 chat if it is unsupported. Plaintext UDP cannot use extended memory.
 Privileged chat, authentication, slash commands and failed responses are
@@ -92,7 +92,7 @@ not added to client memory.
 
 For persistence across clean exits and reconnects:
 
-    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt \
+    aid-text-client --host aid.example.org --port 5556 --encrypt \
         --memory-file "$HOME/aid-chat.memory"
 
 This option enables extended memory, loads an existing file and saves on a
@@ -120,6 +120,63 @@ automatically reconnect on timeout; start another client with the same
 private file to resume previously saved ordinary chat. A crash before
 saving may lose recent local turns.
 
+### Working summaries and explicit facts (0.1.6)
+
+The independent client summary is useful when client-owned context replaces
+daemon history. With `memory_summary_enabled=true` on the daemon, use
+`/memory summarize` in user mode to explicitly make one additional AI
+request for the oldest half of retained turns. Turn on automatic summaries
+with `--memory-summary` (also enables extended memory). Automatic triggering
+uses 24 turns, clamped to the local turn limit, or 75% of the history byte
+budget, with at least two complete turns. The server rate-limits explicit
+client summary calls to one per five seconds per transport session; after
+an unsuccessful automatic attempt the client waits eight retained turns.
+No automatic provider retries or AI tools are used by summary requests.
+Ordinary failures retain history; a network timeout still ends the exchange
+rather than risk using a delayed response as a new reply. If you enable
+summaries, use a longer timeout to allow both provider calls.
+
+```sh
+aid-text-client --host aid.example.org --port 5556 --encrypt --timeout 240 \
+    --memory-file "$HOME/aid-chat.memory" --memory-summary
+```
+
+Additional local commands:
+
+| Command | Purpose |
+| --- | --- |
+| /memory summary | Display the current client summary |
+| /memory summarize | Explicitly compact older turns (extra AI request) |
+| /memory remember TEXT | Store an explicit fact, up to 512 printable bytes |
+| /memory facts | List facts with numeric IDs |
+| /memory search TEXT | Case-insensitive substring search of facts, summary and up to 10 recent matching turns |
+| /memory forget ID | Remove that explicit fact |
+
+Example: `/memory remember The sample inventory label is cobalt`.
+Facts are stored in a separate bounded table (64 entries, approximately
+33 KiB of storage); they are not summarized or silently evicted. Forgetting
+a fact removes its explicit entry, not references in the transcript, summary,
+or the provider's records. Use /memory clear to clear all local layers, the
+configured file, and the current daemon history.
+
+The client summary is capped at 2048 bytes, and only successful compression
+discards the selected raw turns. At most half of the per-request context
+budget is available to summary and keyword-prioritized facts together;
+remaining space is reserved for recent/relevant raw turns. Consequently not
+every stored fact or even a large summary is guaranteed to fit, particularly
+with smaller context budgets. This is not semantic indexing. Fact matching
+uses simple words. Summary generation never happens in privileged mode;
+the separate protocol is only accepted over encrypted UDP or local UNIX
+in user mode. AID1 itself still lacks integrity/replay protection.
+
+The explicit private file now supports format 2 with summaries, fact IDs
+and raw turns. Version 1 files load unchanged, and a raw-only file remains
+format 1. An older 0.1.5 client cannot open format 2 files; back up important
+files before upgrading or downgrading. The format remains plaintext at rest.
+With the default summary switch off, explicit facts and keyword recall
+still work without extra AI calls. Saving summaries and facts uses the
+same optional --memory-file mechanism as raw history.
+
 ## LDAP authentication
 
 Compatible with AID 0.4.9-ldap-dev1/dev2. The server controls whether it
@@ -127,7 +184,7 @@ uses LDAP or the older local enable password hash. The client interprets
 the server's prompt and drives the corresponding protocol automatically.
 
     AID> /enable
-    Username: pete
+    Username: example-user
     Password:
     Privileged mode enabled.
     AID# /sessions
@@ -157,7 +214,7 @@ protected links only, explicitly opt in on both sides:
 - AID daemon [ldap]: allow_legacy_encrypted=true.
 - Client: --allow-legacy-ldap on an encrypted listener.
 
-    aid-text-client --host jakku.gigaware.lan --port 5556 --timeout 60 \
+    aid-text-client --host aid.example.org --port 5556 --timeout 60 \
         --encrypt --allow-legacy-ldap
 
 The transport key is separate from the LDAP username/password. Never put
@@ -183,7 +240,7 @@ The prompt and error colors are independently selectable.
 
 Named ANSI colors and quoted #RRGGBB values are accepted. Example:
 
-    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt \
+    aid-text-client --host aid.example.org --port 5556 --encrypt \
         --prompt-color '#9F4CED' --input-color yellow --output-color cyan
 
 Set defaults in your shell profile if desired:

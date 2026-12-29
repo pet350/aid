@@ -73,9 +73,9 @@ int aid_environment_apply(DaemonContext *daemon_context)
     replace_integer_environment(&daemon_context->runtime.max_ai_workers,"AID_MAX_AI_WORKERS");
     replace_integer_environment(&daemon_context->runtime.max_queued_requests,"AID_MAX_QUEUED_REQUESTS");
     replace_integer_environment(&daemon_context->runtime.max_listeners,"AID_MAX_LISTENERS");
-    const char *memory_env_names[] = {"AID_SESSION_HISTORY", "AID_SESSION_HISTORY_TURNS", "AID_SESSION_HISTORY_ENABLED"};
-    const char *memory_settings[] = {"bytes", "turns", "enabled"};
-    for (size_t index = 0; index < 3; ++index) {
+    const char *memory_env_names[] = {"AID_SESSION_HISTORY", "AID_SESSION_HISTORY_TURNS", "AID_SESSION_HISTORY_ENABLED", "AID_MEMORY_SUMMARY_ENABLED", "AID_MEMORY_SUMMARY_THRESHOLD", "AID_MEMORY_SUMMARY_MAX"};
+    const char *memory_settings[] = {"bytes", "turns", "enabled", "summary-enabled", "summary-threshold", "summary-bytes"};
+    for (size_t index = 0; index < sizeof(memory_env_names)/sizeof(memory_env_names[0]); ++index) {
         const char *value = getenv(memory_env_names[index]);
         if (value && aid_session_memory_setting(daemon_context, memory_settings[index], value)) {
             daemon_context_error(daemon_context, "invalid %s", memory_env_names[index]);

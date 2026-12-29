@@ -59,11 +59,21 @@ typedef struct {
     gboolean enabled;
     size_t max_bytes;
     size_t max_turns;
+    struct {
+        gboolean enabled;
+        size_t threshold, max_bytes;
+    } summary;
 } AidMemoryConfig;
 
 typedef struct {
     AidConversation history;
     uint64_t generation;
+    struct {
+        char *text;
+        uint64_t attempts, completed, failed, compacted_turns;
+        uint64_t last_attempt_turn;
+        uint64_t client_last_attempt; /* Monotonic seconds + 1. */
+    } summary;
 } AidSessionMemory;
 
 typedef struct {
@@ -175,6 +185,7 @@ typedef struct AidRequest {
     gchar *payload;
     char *client_context; /* Non-NULL for a v1 client-owned context request. */
     gboolean plugin_request;
+    gboolean summary_request;
     gboolean privileged_at_enqueue;
     struct AidRequest *next;
     guint64 auth_generation; /* Authorization snapshot at enqueue. */

@@ -19,6 +19,8 @@ KEYGEN = str(Path(DAEMON).with_name("aid-keygen"))
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("AID_")}
 PROMPTS = []
 KEY = "local-test-key"
+SUMMARY_STARTED = threading.Event()
+SUMMARY_RELEASE = threading.Event()
 
 class Provider(BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -28,9 +30,24 @@ class Provider(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][-1]["content"]
         PROMPTS.append(prompt)
-        current = prompt.rsplit("User request:\n", 1)[-1]
-        response = json.dumps({"choices": [{"message": {"content": "reply:" + current[:40]}}]}).encode()
-        self.send_response(200)
+        status = 200
+        if prompt.startswith("AID_MEMORY_SUMMARY_V1"):
+            assert not body.get("tools"), body
+            if "clear-race-case" in prompt:
+                SUMMARY_STARTED.set()
+                assert SUMMARY_RELEASE.wait(5)
+                content = "This summary must not be restored after clear."
+            elif "bad-summary-case" in prompt:
+                status, content = 503, "temporary summary failure"
+            elif "oversized-summary-case" in prompt:
+                content = "x" * 9000
+            else:
+                content = "Compact summary: " + ("fixture-label-cobalt" if "fixture-label-cobalt" in prompt else "earlier chat")
+        else:
+            current = prompt.rsplit("User request:\n", 1)[-1]
+            content = "reply:" + current[:40]
+        response = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(response)))
         self.end_headers()
@@ -97,6 +114,16 @@ encryption=true
                               env=dict(ENV, AID_SESSION_HISTORY_TURNS="9"), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
         assert dump.returncode == 0 and "memory.max_turns=9" in dump.stdout, dump
+        dump = subprocess.run([DAEMON, "-c", str(config), "--memory-summary-enabled", "true",
+                               "--memory-summary-threshold", "16", "--dump-config"],
+                              env=dict(ENV, AID_MEMORY_SUMMARY_THRESHOLD="12"), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
+        assert dump.returncode == 0 and "memory.summary.enabled=true" in dump.stdout
+        assert "memory.summary.threshold=12" in dump.stdout
+        for option, value in (("--memory-summary-max", "8193"), ("--memory-summary-threshold", "1"),
+                              ("--memory-summary-enabled", "maybe")):
+            assert subprocess.run([DAEMON, "-c", str(config), option, value, "--dump-config"],
+                                  env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10).returncode != 0
         for bad in ("0", "-1", "4097", "32junk"):
             result = subprocess.run([DAEMON, "-c", str(config), "--session-history-turns", bad, "--dump-config"],
                                     env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
@@ -174,6 +201,109 @@ encryption=true
             saved.write_bytes(b"broken memory file")
             assert run_client("/quit\n").returncode != 0
             assert saved.read_bytes() == b"broken memory file"
+            # Enable summary explicitly and verify compacted history stays useful.
+            with connection(plain) as admin, connection(plain) as chat, connection(plain) as isolated:
+                assert "Insufficient privilege" in request(chat, "/session memory set summary-enabled true")
+                assert "Summary: disabled" in request(chat, "/session memory")
+                assert "Privileged mode enabled" in request(admin, "/enable test-only")
+                request(admin, "/session memory set turns 6")
+                request(admin, "/session memory set bytes 8192")
+                request(admin, "/session memory set summary-threshold 4")
+                assert "Summary: enabled" in request(admin, "/session memory set summary-enabled true")
+                assert "Usage" in request(admin, "/session memory set summary-bytes 9000")
+                before = len(PROMPTS)
+                for utterance in ("fixture-label-cobalt", "inventory topic", "third turn", "fourth turn", "fifth turn"):
+                    assert "reply:" in request(chat, utterance)
+                assert len(PROMPTS) == before + 6, PROMPTS[before:]
+                assert PROMPTS[-2].startswith("AID_MEMORY_SUMMARY_V1")
+                assert "fixture-label-cobalt" in PROMPTS[-2] and "fourth turn" not in PROMPTS[-2]
+                assert "Compact summary: fixture-label-cobalt" in PROMPTS[-1]
+                assert "USER:\nfixture-label-cobalt" not in PROMPTS[-1] and "fourth turn" in PROMPTS[-1]
+                assert "compacted turns: 2" in request(chat, "/session memory")
+                assert "fixture-label-cobalt" in request(chat, "/session memory summary")
+                request(isolated, "isolated session")
+                assert "fixture-label-cobalt" not in PROMPTS[-1]
+                request(chat, "/session memory clear")
+                assert "No conversation summary" in request(chat, "/session memory summary")
+                # The wire summary request is never accepted on plaintext UDP.
+                wire = "/memory-summarize-v1 " + base64.b64encode(b"private-text").decode() + " summarize"
+                assert "Invalid memory request" in request(chat, wire)
+                for marker in ("bad-summary-case", "oversized-summary-case"):
+                    request(chat, "/session memory clear")
+                    for utterance in (marker, "second", "third", "fourth"):
+                        request(chat, utterance)
+                    before = len(PROMPTS)
+                    assert "reply:fifth" in request(chat, "fifth")
+                    assert len(PROMPTS) == before + 2, PROMPTS[before:]
+                    assert marker in PROMPTS[-1]  # failed compact: original turns retained
+                    assert "No conversation summary" in request(chat, "/session memory summary")
+                    assert "reply:sixth" in request(chat, "sixth")
+                    assert len(PROMPTS) == before + 3  # failure cooldown, no repeated call
+                # Clearing while the provider is summarizing must invalidate
+                # its result AND the in-flight turn's subsequent append.
+                request(chat, "/session memory clear")
+                for utterance in ("clear-race-case", "second", "third", "fourth"):
+                    request(chat, utterance)
+                chat.send(b"fifth")
+                try:
+                    assert SUMMARY_STARTED.wait(4)
+                    assert "cleared" in request(chat, "/session memory clear")
+                finally:
+                    SUMMARY_RELEASE.set()
+                assert "reply:fifth" in chat.recv(65535).decode()
+                assert "No conversation summary" in request(chat, "/session memory summary")
+                assert "Turns: 0/6" in request(chat, "/session memory")
+                assert "clear-race-case" not in PROMPTS[-1]
+                # Privileged chat must not enter a summarization request.
+                request(chat, "/session memory clear")
+                request(chat, "/enable test-only")
+                request(chat, "privileged-only-text")
+                request(chat, "/disable")
+                before = len(PROMPTS)
+                for utterance in ("ordinary-1", "ordinary-2", "ordinary-3", "ordinary-4"):
+                    request(chat, utterance)
+                assert len(PROMPTS) == before + 4
+                request(admin, "/session memory set summary-enabled false")
+                assert "Summary: disabled" in request(chat, "/session memory")
+                request(admin, "/session memory set summary-enabled true")
+
+            remembered = Path(temp) / "facts.memory"
+            extended = [CLIENT, "--host", "127.0.0.1", "--port", str(encrypted),
+                        "--encrypt", "--key", KEY, "--memory-file", str(remembered), "--no-color", "--timeout", "5"]
+            def facts_client(lines, extra=()):
+                return subprocess.run(extended + list(extra), input=lines, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, universal_newlines=True, env=ENV, timeout=30)
+            before = len(PROMPTS)
+            result = facts_client("/memory remember Sample inventory label is cobalt\n"
+                                  "fixture-label-cobalt\nnext-turn\n/memory summarize\n/memory summary\n"
+                                  "/memory search inventory\nwhat is the inventory label?\n/quit\n")
+            assert result.returncode == 0, result.stderr
+            assert "Remembered fact 1" in result.stdout and "Summarized 1 older turns" in result.stdout, result.stdout
+            assert "Compact summary: fixture-label-cobalt" in result.stdout and "Fact 1" in result.stdout
+            assert "Remembered user fact: Sample inventory label" in PROMPTS[-1]
+            assert "Compact summary: fixture-label-cobalt" in PROMPTS[-1]
+            assert "USER:\nfixture-label-cobalt" not in PROMPTS[-1]
+            assert len(PROMPTS) == before + 4
+            assert remembered.read_bytes().startswith(b"AID-MEMORY-FILE 2\n")
+            result = facts_client("/memory facts\n/memory summary\nresume-inventory\n/memory forget 1\n"
+                                  "/memory remember Sample container is rectangular\n/quit\n")
+            assert result.returncode == 0 and "Remembered fact 2" in result.stdout, result
+            assert "Sample inventory label" in PROMPTS[-1] and "Compact summary" in PROMPTS[-1]
+            result = facts_client("/memory facts\n/quit\n")
+            assert "Fact 2: Sample container is rectangular" in result.stdout and "Fact 1:" not in result.stdout
+            original = remembered.read_bytes()
+            remembered.write_bytes(b"AID-MEMORY-FILE 2\nN 2\nF 1 10\ntruncated")
+            assert facts_client("/quit\n").returncode != 0
+            remembered.write_bytes(original)
+            assert facts_client("/memory clear\n/quit\n").returncode == 0
+            assert remembered.read_bytes() == b"AID-MEMORY-FILE 1\n"
+            before = len(PROMPTS)
+            result = facts_client("fixture-label-cobalt\nsecond\nthird\nfourth\nfifth\n/memory summary\n/quit\n",
+                                  ("--memory-summary", "--memory-turns", "4"))
+            assert result.returncode == 0 and "Compact summary: fixture-label-cobalt" in result.stdout, result
+            assert len(PROMPTS) == before + 6 and "Compact summary: fixture-label-cobalt" in PROMPTS[-1]
+            print("Memory summaries: default off, runtime policy, compact/clear, isolated sessions, failures and private turns: PASS")
+            print("Client summaries and facts: manual/auto, persistence v2, search, forget, corrupt input, clear: PASS")
             print("Memory persistence: separate client processes, mode 0600, clear, refuse unsafe permissions and corrupt files: PASS")
             print("Memory daemon: rolling history, isolation, runtime limits, clear, no history auto-chunking, client-context validation and NAT rebind: PASS")
             print("Memory text client: real AID1 negotiation, history beyond daemon limit, no duplicate history, clear: PASS")

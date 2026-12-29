@@ -57,6 +57,7 @@ static AidConversationTurn *allocate_turn(AidConversation *history, size_t lengt
         return NULL;
     }
     turn->length = length;
+    turn->private_turn = false;
     turn->next = NULL;
     turn->previous = history->newest;
     if (history->newest) history->newest->next = turn;
@@ -97,6 +98,33 @@ bool aid_conversation_append(AidConversation *history, const char *request,
     snprintf(turn->text, turn->length + 1, "%s%s%s%s\n",
              user_label, request, assistant_label, response);
     return true;
+}
+
+void aid_conversation_discard(AidConversation *history, size_t count)
+{
+    while (count-- && history->oldest) evict_oldest(history);
+}
+
+char *aid_conversation_prefix(const AidConversation *history, size_t max_bytes,
+                              size_t max_turns, size_t *selected)
+{
+    *selected = 0;
+    size_t length = 0;
+    for (const AidConversationTurn *turn = history->oldest; turn && *selected < max_turns; turn = turn->next) {
+        if (turn->private_turn || turn->length > max_bytes - length) break;
+        length += turn->length;
+        ++*selected;
+    }
+    char *text = malloc(length + 1);
+    if (!text) { *selected = 0; return NULL; }
+    size_t offset = 0;
+    const AidConversationTurn *turn = history->oldest;
+    for (size_t index = 0; index < *selected; ++index, turn = turn->next) {
+        memcpy(text + offset, turn->text, turn->length);
+        offset += turn->length;
+    }
+    text[offset] = 0;
+    return text;
 }
 
 char *aid_conversation_context(const AidConversation *history, size_t max_bytes)

@@ -58,6 +58,9 @@ void aid_commands_usage(const char *program)
     printf("      --session-history BYTES   Maximum per-session conversation history\n");
     printf("      --session-history-turns N Maximum complete conversation turns\n");
     printf("      --session-history-enabled BOOL  Enable/disable session memory\n");
+    printf("      --memory-summary-enabled BOOL    Allow AI memory summarization\n");
+    printf("      --memory-summary-threshold N     Summarize after N complete turns\n");
+    printf("      --memory-summary-max BYTES      Maximum summary bytes (256-8192)\n");
     printf("      --unix-socket PATH        UNIX socket path\n");
     printf("      --udp-bind ADDRESS        UDP bind address\n");
     printf("      --udp-port PORT           UDP port\n");
@@ -147,7 +150,8 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         OPT_MASTER_KEY, OPT_MAX_CHUNK, OPT_CHUNK_OVERLAP, OPT_RETRIES,
         OPT_RETRY_DELAY, OPT_MAX_SESSIONS, OPT_SESSION_HISTORY,
         OPT_MAX_AI_WORKERS, OPT_MAX_QUEUED_REQUESTS, OPT_MAX_LISTENERS, OPT_LISTENER_OVERRIDE,
-        OPT_PLUGINS, OPT_NO_PLUGINS, OPT_PLUGIN_DIRECTORY, OPT_MEMORY_TURNS, OPT_MEMORY_ENABLED
+        OPT_PLUGINS, OPT_NO_PLUGINS, OPT_PLUGIN_DIRECTORY, OPT_MEMORY_TURNS, OPT_MEMORY_ENABLED,
+        OPT_SUMMARY_ENABLED, OPT_SUMMARY_THRESHOLD, OPT_SUMMARY_BYTES
     };
 
     static const struct option long_options[] = {
@@ -185,6 +189,9 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         {"session-history", required_argument, 0, OPT_SESSION_HISTORY},
         {"session-history-turns", required_argument, 0, OPT_MEMORY_TURNS},
         {"session-history-enabled", required_argument, 0, OPT_MEMORY_ENABLED},
+        {"memory-summary-enabled", required_argument, 0, OPT_SUMMARY_ENABLED},
+        {"memory-summary-threshold", required_argument, 0, OPT_SUMMARY_THRESHOLD},
+        {"memory-summary-max", required_argument, 0, OPT_SUMMARY_BYTES},
         {"max-ai-workers", required_argument, 0, OPT_MAX_AI_WORKERS},
         {"max-queued-requests", required_argument, 0, OPT_MAX_QUEUED_REQUESTS},
         {"max-listeners", required_argument, 0, OPT_MAX_LISTENERS},
@@ -267,9 +274,12 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
             }
             break;
         case OPT_SESSION_HISTORY: case OPT_MEMORY_TURNS: case OPT_MEMORY_ENABLED:
+        case OPT_SUMMARY_ENABLED: case OPT_SUMMARY_THRESHOLD: case OPT_SUMMARY_BYTES:
             if (aid_session_memory_setting(daemon_context,
                     option_code == OPT_SESSION_HISTORY ? "bytes" :
-                    option_code == OPT_MEMORY_TURNS ? "turns" : "enabled", optarg)) {
+                    option_code == OPT_MEMORY_TURNS ? "turns" : option_code == OPT_MEMORY_ENABLED ? "enabled" :
+                    option_code == OPT_SUMMARY_ENABLED ? "summary-enabled" :
+                    option_code == OPT_SUMMARY_THRESHOLD ? "summary-threshold" : "summary-bytes", optarg)) {
                 daemon_context_error(daemon_context, "invalid session history option");
                 return -1;
             }
@@ -364,7 +374,12 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
 
     if (!strcmp(command, AID_MEMORY_QUERY)) {
         response = strdup(AID_MEMORY_CAPABILITY);
-    } else if (!strncmp(payload, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX))) {
+    } else if (!strcmp(command, AID_SUMMARY_QUERY)) {
+        pthread_mutex_lock(&daemon_context->memory.mutex);
+        response = strdup(daemon_context->memory.summary.enabled ? AID_SUMMARY_CAPABILITY : "% Summary disabled.");
+        pthread_mutex_unlock(&daemon_context->memory.mutex);
+    } else if (!strncmp(payload, AID_MEMORY_PREFIX, strlen(AID_MEMORY_PREFIX)) ||
+               !strncmp(payload, AID_SUMMARY_PREFIX, strlen(AID_SUMMARY_PREFIX))) {
         /* Validated and queued by the session manager, after authentication input handling. */
     } else if (!strcmp(command, "/help")) {
         pthread_mutex_lock(&session->mutex);
@@ -513,6 +528,8 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         response = strdup(buffer);
     } else if (!strcmp(command, "/session memory")) {
         response = aid_session_memory_status(daemon_context, session);
+    } else if (!strcmp(command, "/session memory summary")) {
+        response = aid_session_memory_summary(session);
     } else if (!strcmp(command, "/session memory clear")) {
         aid_session_memory_clear(session);
         response = command_response("Session memory cleared.\n%s", privilege_prompt(session));
@@ -520,11 +537,11 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         pthread_mutex_lock(&session->mutex);
         gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
         pthread_mutex_unlock(&session->mutex);
-        char setting[16], value[32], trailing;
+        char setting[32], value[32], trailing;
         if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.");
-        else if (sscanf(command + 20, "%15s %31s %c", setting, value, &trailing) != 2 ||
+        else if (sscanf(command + 20, "%31s %31s %c", setting, value, &trailing) != 2 ||
                  aid_session_memory_setting(daemon_context, setting, value))
-            response = strdup("% Usage: /session memory set enabled <true|false>, bytes <1024-16777216>, turns <1-4096>");
+            response = strdup("% Usage: /session memory set enabled <true|false>, bytes <1024-16777216>, turns <1-4096>, summary-enabled <true|false>, summary-threshold <2-4096>, summary-bytes <256-8192>");
         else response = aid_session_memory_status(daemon_context, session);
     } else if (!strcmp(command, "/session")) {
         pthread_mutex_lock(&session->mutex);
