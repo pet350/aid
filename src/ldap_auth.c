@@ -1,5 +1,6 @@
 // Part of AID. Directory authentication and independent LDAP worker.
 #include "ldap_auth.h"
+#include "session_manager.h"
 #include "logging.h"
 #include "io.h"
 #include <openssl/crypto.h>
@@ -484,6 +485,7 @@ void aid_ldap_service(DaemonContext *dc)
     }
     pthread_mutex_unlock(&session->mutex);
     if (!valid) return;
+    aid_session_touch(session);
     AID_INFO(dc, "LDAP", "session=%llu authentication %s", (unsigned long long)session_id,
              result == AID_LDAP_AUTHORIZED ? "authorized" :
              result == AID_LDAP_DENIED ? "denied" : "directory unavailable");

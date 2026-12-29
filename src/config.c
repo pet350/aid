@@ -241,6 +241,13 @@ int aid_config_load(DaemonContext *dc, const char *path)
         else if (!strcasecmp(config_key,"ai_tools_enabled")) dc->plugins.ai_tools_enabled=boolean_value(config_value);
         else if (!strcasecmp(config_key,"plugin_directory")) set_string(&dc->plugins.directory,config_value);
         else if (!strcasecmp(config_key,"max_sessions")) dc->runtime.max_sessions=atoi(config_value);
+        else if (!strcasecmp(config_key,"session_idle_timeout")) {
+            if (aid_memory_parse_size(config_value, 0, AID_MAX_SESSION_IDLE_TIMEOUT, &dc->runtime.session_idle_timeout)) {
+                daemon_context_error(dc, "config:%d: invalid session_idle_timeout", line_number);
+                fclose(config_file);
+                return -1;
+            }
+        }
         else if (!strcasecmp(config_key,"max_ai_workers")) { dc->runtime.max_ai_workers=atoi(config_value); dc->runtime.max_ai_workers_explicit=TRUE; }
         else if (!strcasecmp(config_key,"max_queued_requests")) dc->runtime.max_queued_requests=atoi(config_value);
         else if (!strcasecmp(config_key,"max_listeners")) dc->runtime.max_listeners=atoi(config_value);
@@ -385,6 +392,7 @@ void aid_config_dump(const DaemonContext *dc)
     printf("runtime.verbose=%s\n",dc->runtime.verbose?"true":"false");
     printf("runtime.debug=%s\n",dc->runtime.debug?"true":"false");
     printf("runtime.max_sessions=%d\n",dc->runtime.max_sessions);
+    printf("runtime.session_idle_timeout=%zu\n",dc->runtime.session_idle_timeout);
     printf("runtime.max_ai_workers=%d\n",dc->runtime.max_ai_workers);
     printf("runtime.max_queued_requests=%d\n",dc->runtime.max_queued_requests);
     printf("runtime.max_listeners=%d\n",dc->runtime.max_listeners);

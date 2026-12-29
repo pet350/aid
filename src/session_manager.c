@@ -19,6 +19,21 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <openssl/crypto.h>
+
+static uint64_t monotonic_milliseconds(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+}
+
+void aid_session_touch(AidSession *session)
+{
+    pthread_mutex_lock(&session->mutex);
+    session->last_activity_ms = monotonic_milliseconds();
+    pthread_mutex_unlock(&session->mutex);
+}
 
 static void update_global_retry_count(DaemonContext *daemon_context, guint64 retries_before, guint64 retries_after)
 {
@@ -65,11 +80,11 @@ static void *session_worker(void *argument)
 
     for (;;) {
         pthread_mutex_lock(&session->mutex);
-        while (!session->request_head && !session->stopping && daemon_context->runtime.running) {
+        while (!session->request_head && !session->stopping && !session->input_closed && daemon_context->runtime.running) {
             pthread_cond_wait(&session->condition, &session->mutex);
         }
 
-        if ((session->stopping || !daemon_context->runtime.running) && !session->request_head) {
+        if ((session->stopping || session->input_closed || !daemon_context->runtime.running) && !session->request_head) {
             pthread_mutex_unlock(&session->mutex);
             break;
         }
@@ -250,6 +265,7 @@ static void *session_worker(void *argument)
         free(request);
 
         pthread_mutex_lock(&session->mutex);
+        session->last_activity_ms = monotonic_milliseconds();
         session->request_active = FALSE;
         gboolean close_after_response = session->input_closed && !session->request_head;
         pthread_mutex_unlock(&session->mutex);
@@ -262,6 +278,8 @@ static void *session_worker(void *argument)
     aid_conversation_clear(&session->memory.history);
     free(session->memory.summary.text);
     session->memory.summary.text = NULL;
+    session->privilege_level = AID_PRIVILEGE_USER;
+    memset(&session->auth, 0, sizeof(session->auth));
     session->active = FALSE;
     session->connection_open = FALSE;
     session->owner_context = NULL;
@@ -291,27 +309,77 @@ const char *aid_session_transport_name(AidIoType transport_type)
     return "unknown";
 }
 
+/* Only the main loop allocates or reaps slots; the registry lock is held.
+ * A worker marked stopping here has no pending work, never sends again, and
+ * does not acquire the registry lock on exit. A completed worker is also
+ * safe to join. Never join a live request while holding the registry lock. */
+static void reap_session_worker(AidSession *session)
+{
+    pthread_mutex_lock(&session->mutex);
+    gboolean worker_thread_started = session->thread_started;
+    pthread_t worker_thread = session->thread;
+    pthread_mutex_unlock(&session->mutex);
+
+    if (worker_thread_started) pthread_join(worker_thread, NULL);
+
+    pthread_mutex_lock(&session->mutex);
+    session->thread_started = FALSE;
+    if (session->input_buffer) {
+        OPENSSL_cleanse(session->input_buffer, session->input_capacity);
+        free(session->input_buffer);
+    }
+    session->input_buffer = NULL;
+    session->input_length = 0;
+    session->input_capacity = 0;
+    pthread_mutex_unlock(&session->mutex);
+}
+
+void aid_session_manager_service(DaemonContext *daemon_context)
+{
+    uint64_t now = monotonic_milliseconds();
+    uint64_t timeout_ms = (uint64_t)daemon_context->runtime.session_idle_timeout * 1000;
+
+    pthread_mutex_lock(&daemon_context->sessions.mutex);
+    for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
+        AidSession *session = &daemon_context->sessions.entries[session_index];
+        pthread_mutex_lock(&session->mutex);
+        gboolean expired = timeout_ms && now && session->last_activity_ms &&
+            session->active && !session->stopping &&
+            session->transport_type == AID_IO_UDP &&
+            !session->request_active && !session->request_head &&
+            session->auth.stage != AID_AUTH_PENDING &&
+            now >= session->last_activity_ms &&
+            now - session->last_activity_ms >= timeout_ms;
+        gboolean reap = (!session->active && session->thread_started) || expired;
+        guint64 session_id = session->session_id;
+        if (expired) {
+            session->stopping = TRUE;
+            pthread_cond_signal(&session->condition);
+        }
+        pthread_mutex_unlock(&session->mutex);
+
+        if (reap) reap_session_worker(session);
+        if (expired) {
+            pthread_mutex_lock(&daemon_context->stats.mutex);
+            daemon_context->stats.expired_udp_sessions++;
+            pthread_mutex_unlock(&daemon_context->stats.mutex);
+            AID_INFO(daemon_context, "SESSION", "session=%llu expired after %zu idle seconds",
+                     (unsigned long long)session_id, daemon_context->runtime.session_idle_timeout);
+        }
+    }
+    pthread_mutex_unlock(&daemon_context->sessions.mutex);
+}
+
 static AidSession *find_free_session(DaemonContext *daemon_context)
 {
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
         AidSession *session = &daemon_context->sessions.entries[session_index];
-        gboolean session_is_active;
-        gboolean worker_thread_started;
-        pthread_t worker_thread;
-
         pthread_mutex_lock(&session->mutex);
-        session_is_active = session->active;
-        worker_thread_started = session->thread_started;
-        worker_thread = session->thread;
+        gboolean session_is_active = session->active;
         pthread_mutex_unlock(&session->mutex);
 
         if (session_is_active) continue;
-        if (worker_thread_started) {
-            pthread_join(worker_thread, NULL);
-            pthread_mutex_lock(&session->mutex);
-            session->thread_started = FALSE;
-            pthread_mutex_unlock(&session->mutex);
-        }
+        reap_session_worker(session);
         return session;
     }
     return NULL;
@@ -327,9 +395,10 @@ AidSession *aid_session_find_udp(DaemonContext *daemon_context,
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
         AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
-        gboolean matches = session->active && session->transport_type == AID_IO_UDP &&
+        gboolean matches = session->active && !session->stopping && session->transport_type == AID_IO_UDP &&
                            session->listener_index == listener_index && session->udp_peer_len == peer_length &&
                            memcmp(&session->udp_peer, peer, peer_length) == 0;
+        if (matches) session->last_activity_ms = monotonic_milliseconds();
         pthread_mutex_unlock(&session->mutex);
         if (matches) { found_session = session; break; }
     }
@@ -361,6 +430,7 @@ AidSession *aid_session_create(DaemonContext *daemon_context,
     session->input_closed = FALSE;
     session->session_id = ++daemon_context->sessions.next_session_id;
     session->next_request_id = 0;
+    session->last_activity_ms = monotonic_milliseconds();
     session->transport_type = transport_type;
     session->listener_index = listener_index;
     session->client_fd = client_fd;
@@ -504,9 +574,10 @@ void aid_session_close(DaemonContext *daemon_context, AidSession *session)
 
 void aid_session_manager_start(DaemonContext *daemon_context)
 {
-    AID_INFO(daemon_context, "SESSION", "session manager ready max_sessions=%d history_max=%zu history_turns=%zu",
+    AID_INFO(daemon_context, "SESSION", "session manager ready max_sessions=%d history_max=%zu history_turns=%zu udp_idle_timeout=%zu",
              daemon_context->runtime.max_sessions,
-             daemon_context->memory.max_bytes, daemon_context->memory.max_turns);
+             daemon_context->memory.max_bytes, daemon_context->memory.max_turns,
+             daemon_context->runtime.session_idle_timeout);
 }
 
 void aid_session_manager_wait(DaemonContext *daemon_context)

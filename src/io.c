@@ -815,6 +815,7 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
     struct pollfd poll_descriptors[AID_MAX_LISTENERS + AID_MAX_SESSIONS + 1];
     int descriptor_listener_index[AID_MAX_LISTENERS + AID_MAX_SESSIONS + 1];
     AidSession *descriptor_session[AID_MAX_LISTENERS + AID_MAX_SESSIONS + 1];
+    guint64 descriptor_session_id[AID_MAX_LISTENERS + AID_MAX_SESSIONS + 1];
     nfds_t descriptor_count = 0;
 
     for (int listener_index = 0; listener_index < daemon_context->listeners.count; listener_index++) {
@@ -832,8 +833,10 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
     for (int session_index = 0; session_index < daemon_context->runtime.max_sessions; session_index++) {
         AidSession *session = &daemon_context->sessions.entries[session_index];
         pthread_mutex_lock(&session->mutex);
-        gboolean active_unix_session = session->active && session->transport_type == AID_IO_UNIX && session->client_fd >= 0;
+        gboolean active_unix_session = session->active && !session->stopping && !session->input_closed &&
+            session->transport_type == AID_IO_UNIX && session->client_fd >= 0;
         int client_fd = session->client_fd;
+        guint64 session_id = session->session_id;
         pthread_mutex_unlock(&session->mutex);
         if (!active_unix_session) continue;
         if (descriptor_count >= AID_MAX_LISTENERS + AID_MAX_SESSIONS) break;
@@ -842,6 +845,7 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
         poll_descriptors[descriptor_count].revents = 0;
         descriptor_listener_index[descriptor_count] = -1;
         descriptor_session[descriptor_count] = session;
+        descriptor_session_id[descriptor_count] = session_id;
         descriptor_count++;
     }
     pthread_mutex_unlock(&daemon_context->sessions.mutex);
@@ -855,6 +859,10 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
     if (poll_result < 0) return errno == EINTR ? 0 : -1;
     if (poll_result == 0) return 0;
 
+    /* Reap expired peers before dispatching a new datagram; an idle peer
+     * must not silently renew expired privilege just by sending again. */
+    aid_session_manager_service(daemon_context);
+
     for (nfds_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++) {
         short events = poll_descriptors[descriptor_index].revents;
         if (!(events & (POLLIN | POLLHUP | POLLERR))) continue;
@@ -863,7 +871,8 @@ static int aid_io_service_locked(DaemonContext *daemon_context, int timeout_ms)
             AidSession *session = descriptor_session[descriptor_index];
             if (!session) continue;
             pthread_mutex_lock(&session->mutex);
-            gboolean descriptor_still_matches = session->active &&
+            gboolean descriptor_still_matches = session->active && !session->stopping && !session->input_closed &&
+                                                session->session_id == descriptor_session_id[descriptor_index] &&
                                                 session->transport_type == AID_IO_UNIX &&
                                                 session->client_fd == poll_descriptors[descriptor_index].fd;
             pthread_mutex_unlock(&session->mutex);

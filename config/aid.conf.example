@@ -6,6 +6,8 @@ foreground=true
 verbose=false
 debug=false
 max_sessions=32
+# Release idle UDP workers after 30 minutes; 0 disables.
+session_idle_timeout=1800
 max_ai_workers=8
 max_queued_requests=8
 max_listeners=32

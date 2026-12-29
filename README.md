@@ -289,6 +289,42 @@ not rewrite aid.conf. Debug logging reports turn/byte/eviction counts, not
 history contents. Idle UDP history is tied to the existing transport
 session; a changed UDP source port can create a new session.
 
+### Idle session retirement (memory-dev4)
+
+The main I/O loop reclaims UDP sessions after a configurable period without
+traffic or an outstanding AI/plugin/LDAP request. No extra cleanup thread
+is needed. On expiration the worker is joined, its RAM history and summary
+are released, and its privilege is reset. A returning endpoint starts a
+new user-mode session; the text client's extended memory can provide
+continuity. Saved encrypted conversations are not affected.
+
+```ini
+session_idle_timeout=1800
+```
+
+The default is 30 minutes; valid values are 0 (disabled) through 604800
+seconds (7 days). Use `--session-idle-timeout N` or
+`AID_SESSION_IDLE_TIMEOUT=N` for startup overrides. Configuration precedence
+is unchanged. Runtime settings:
+
+```text
+/sessions timeout
+/sessions timeout 900
+/stats
+```
+
+Setting a new timeout requires privileged EXEC and is not written to the
+configuration file. Shortening it can expire already-idle UDP sessions
+immediately. `/stats` reports expired UDP sessions. A slow active request,
+queued request or pending LDAP authentication is not interrupted. After
+expiration, use `/session` to check the new session and `/enable` if needed.
+
+UNIX sockets instead retire on EOF after completing pending responses; their
+buffers are released on worker join. Serial sessions retain their existing
+lifecycle. UDP clients that simply exit cannot signal network disconnect;
+their slots remain until expiry. A full session table is still bounded and
+does not evict active or not-yet-expired clients.
+
 ### Optional AI-powered rolling summaries
 
 For longer conversations, enable the independent summary budget:
@@ -369,7 +405,13 @@ See the [client README](clients/aid-text-client/README.md#extended-conversation-
 for local commands, limits, persistence and restart behavior.
 
 Run `make PYTHON=python3.11 test-memory` for the offline rolling-history,
-protocol and real encrypted UDP integration tests.
+protocol and real encrypted UDP integration tests. It also includes
+`test-session-lifecycle`: UDP expiry and privilege reset, busy/queued request
+protection, UNIX EOF/half-close, slot reuse and a 320-turn bounded-RSS soak
+against a local mock provider. `test-session-reap` exercises 64 real worker
+exits without a socket. No external AI API key or paid calls are required.
+The RSS check is a regression guard, not proof of leak-free multi-week
+operation.
 
 ## Concurrency
 

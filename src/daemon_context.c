@@ -43,6 +43,7 @@ void daemon_context_init(DaemonContext *daemon_context)
     atomic_init(&daemon_context->logging.active_level, 2);
     atomic_init(&daemon_context->logging.runtime_override, FALSE);
     daemon_context->runtime.max_sessions = AID_MAX_SESSIONS;
+    daemon_context->runtime.session_idle_timeout = AID_DEFAULT_SESSION_IDLE_TIMEOUT;
     daemon_context->runtime.max_ai_workers = AID_DEFAULT_AI_WORKERS;
     daemon_context->runtime.max_queued_requests = AID_DEFAULT_QUEUED_REQUESTS;
     daemon_context->runtime.max_listeners = AID_MAX_LISTENERS;

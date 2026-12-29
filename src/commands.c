@@ -51,6 +51,7 @@ void aid_commands_usage(const char *program)
     printf("\nI/O:\n");
     printf("      --io MODE                 unix, serial, or udp\n");
     printf("      --max-sessions N          Maximum concurrent client sessions (1-32)\n");
+    printf("      --session-idle-timeout N  UDP idle expiry seconds (0 disables, max %u)\n", AID_MAX_SESSION_IDLE_TIMEOUT);
     printf("      --max-ai-workers N        Maximum simultaneous AI provider calls (1-max-sessions)\n");
     printf("      --max-queued-requests N   Waiting requests per session (1-1024)\n");
     printf("      --max-listeners N         Maximum configured listeners (1-32)\n");
@@ -151,7 +152,7 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         OPT_RETRY_DELAY, OPT_MAX_SESSIONS, OPT_SESSION_HISTORY,
         OPT_MAX_AI_WORKERS, OPT_MAX_QUEUED_REQUESTS, OPT_MAX_LISTENERS, OPT_LISTENER_OVERRIDE,
         OPT_PLUGINS, OPT_NO_PLUGINS, OPT_PLUGIN_DIRECTORY, OPT_MEMORY_TURNS, OPT_MEMORY_ENABLED,
-        OPT_SUMMARY_ENABLED, OPT_SUMMARY_THRESHOLD, OPT_SUMMARY_BYTES
+        OPT_SUMMARY_ENABLED, OPT_SUMMARY_THRESHOLD, OPT_SUMMARY_BYTES, OPT_SESSION_IDLE_TIMEOUT
     };
 
     static const struct option long_options[] = {
@@ -186,6 +187,7 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
         {"retries", required_argument, 0, OPT_RETRIES},
         {"retry-delay", required_argument, 0, OPT_RETRY_DELAY},
         {"max-sessions", required_argument, 0, OPT_MAX_SESSIONS},
+        {"session-idle-timeout", required_argument, 0, OPT_SESSION_IDLE_TIMEOUT},
         {"session-history", required_argument, 0, OPT_SESSION_HISTORY},
         {"session-history-turns", required_argument, 0, OPT_MEMORY_TURNS},
         {"session-history-enabled", required_argument, 0, OPT_MEMORY_ENABLED},
@@ -266,6 +268,14 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
                 return -1;
             }
             break;
+        case OPT_SESSION_IDLE_TIMEOUT:
+            if (aid_memory_parse_size(optarg, 0, AID_MAX_SESSION_IDLE_TIMEOUT,
+                                       &daemon_context->runtime.session_idle_timeout)) {
+                daemon_context_error(daemon_context, "--session-idle-timeout must be an integer in range 0-%u",
+                                     AID_MAX_SESSION_IDLE_TIMEOUT);
+                return -1;
+            }
+            break;
         case OPT_MAX_SESSIONS:
             daemon_context->runtime.max_sessions=atoi(optarg);
             if (daemon_context->runtime.max_sessions < 1 || daemon_context->runtime.max_sessions > AID_MAX_SESSIONS) {
@@ -319,6 +329,7 @@ int aid_commands_parse(DaemonContext *daemon_context, int argc, char **argv)
 }
 
 
+static char *command_response(const char *format, ...) __attribute__((format(printf, 1, 2)));
 static char *command_response(const char *format, ...)
 {
     va_list arguments;
@@ -459,13 +470,14 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         gint retry_maximum = daemon_context->retry.max_retries;
         gint retry_delay = daemon_context->retry.delay_sec;
         pthread_mutex_unlock(&daemon_context->stats.mutex);
-        response = command_response("AID %s\nProvider: %s\nModel: %s\nEncryption: %s\nListeners: %d\nSessions: %llu/%d\nRequests: %llu\nActive sessions: %llu\nRetry: %s (%d retries, %d sec)\n%s",
+        response = command_response("AID %s\nProvider: %s\nModel: %s\nEncryption: %s\nListeners: %d\nSessions: %llu/%d\nRequests: %llu\nActive sessions: %llu\nUDP idle timeout: %zu seconds (0 disables)\nRetry: %s (%d retries, %d sec)\n%s",
                                     AID_VERSION, daemon_context->provider.provider, daemon_context->provider.model,
                                     encryption_status, daemon_context->listeners.count,
                                     (unsigned long long)active_sessions,
                                     daemon_context->runtime.max_sessions,
                                     (unsigned long long)requests_received,
                                     (unsigned long long)active_sessions,
+                                    daemon_context->runtime.session_idle_timeout,
                                     retry_enabled ? "enabled" : "disabled",
                                     retry_maximum, retry_delay, privilege_prompt(session));
     } else if (!strcmp(command, "/stats")) {
@@ -475,18 +487,33 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         guint64 requests_failed = daemon_context->stats.failed_requests;
         guint64 total_retries = daemon_context->retry.total_retries;
         guint64 active_sessions = daemon_context->stats.active_sessions;
+        guint64 expired_udp_sessions = daemon_context->stats.expired_udp_sessions;
         guint64 bytes_received = daemon_context->stats.bytes_received;
         guint64 bytes_sent = daemon_context->stats.bytes_sent;
         pthread_mutex_unlock(&daemon_context->stats.mutex);
-        response = command_response("Requests received: %llu\nRequests completed: %llu\nRequests failed: %llu\nRetries: %llu\nActive sessions: %llu\nBytes received: %llu\nBytes sent: %llu\n%s",
+        response = command_response("Requests received: %llu\nRequests completed: %llu\nRequests failed: %llu\nRetries: %llu\nActive sessions: %llu\nExpired UDP sessions: %llu\nBytes received: %llu\nBytes sent: %llu\n%s",
                                     (unsigned long long)requests_received,
                                     (unsigned long long)requests_completed,
                                     (unsigned long long)requests_failed,
                                     (unsigned long long)total_retries,
                                     (unsigned long long)active_sessions,
+                                    (unsigned long long)expired_udp_sessions,
                                     (unsigned long long)bytes_received,
                                     (unsigned long long)bytes_sent,
                                     privilege_prompt(session));
+    } else if (!strcmp(command, "/sessions timeout")) {
+        response = command_response("UDP idle timeout: %zu seconds (0 disables)\n%s",
+                                    daemon_context->runtime.session_idle_timeout, privilege_prompt(session));
+    } else if (!strncmp(command, "/sessions timeout ", 18)) {
+        pthread_mutex_lock(&session->mutex);
+        gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
+        pthread_mutex_unlock(&session->mutex);
+        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.\nAID>");
+        else if (aid_memory_parse_size(command + 18, 0, AID_MAX_SESSION_IDLE_TIMEOUT,
+                                       &daemon_context->runtime.session_idle_timeout))
+            response = command_response("%% Usage: /sessions timeout <0-%u>\nAID#", AID_MAX_SESSION_IDLE_TIMEOUT);
+        else response = command_response("UDP idle timeout: %zu seconds (0 disables; runtime only)\nAID#",
+                                         daemon_context->runtime.session_idle_timeout);
     } else if (!strcmp(command, "/sessions")) {
         char buffer[8192]; size_t used = 0;
         used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "AID Sessions\nID  Transport  State  Privilege\n");
@@ -496,7 +523,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
             if (other->active) {
                 used += (size_t)snprintf(buffer + used, sizeof(buffer) - used, "%llu  %-9s  %-5s  %s\n",
                     (unsigned long long)other->session_id, aid_session_transport_name(other->transport_type),
-                    other->queued_requests ? "QUEUE" : "IDLE",
+                    other->stopping ? "STOP" : other->request_active ? "BUSY" : other->queued_requests ? "QUEUE" : "IDLE",
                     other->privilege_level == AID_PRIVILEGE_ENABLE ? "ENABLE" : "USER");
             }
             pthread_mutex_unlock(&other->mutex);
@@ -538,7 +565,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
         pthread_mutex_unlock(&session->mutex);
         char setting[32], value[32], trailing;
-        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.");
+        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.\nAID>");
         else if (sscanf(command + 20, "%31s %31s %c", setting, value, &trailing) != 2 ||
                  aid_session_memory_setting(daemon_context, setting, value))
             response = strdup("% Usage: /session memory set enabled <true|false>, bytes <1024-16777216>, turns <1-4096>, summary-enabled <true|false>, summary-threshold <2-4096>, summary-bytes <256-8192>");
@@ -555,7 +582,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         pthread_mutex_lock(&session->mutex);
         gboolean privileged = session->privilege_level == AID_PRIVILEGE_ENABLE;
         pthread_mutex_unlock(&session->mutex);
-        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.\n");
+        if (!privileged) response = strdup("% Insufficient privilege. Enter enable mode first.\nAID>");
         else if (!strncmp(command, "/log level ", 11)) {
             const char *level_text = command + 11;
             AidLogLevel requested_level;

@@ -28,6 +28,8 @@
 #define AID_DEFAULT_AI_WORKERS 8
 #define AID_DEFAULT_QUEUED_REQUESTS 8
 #define AID_SESSION_BUFFER_MAX (16U * 1024U * 1024U)
+#define AID_DEFAULT_SESSION_IDLE_TIMEOUT 1800U
+#define AID_MAX_SESSION_IDLE_TIMEOUT 604800U
 #define AID_DEFAULT_HISTORY_MAX (128U * 1024U)
 #define AID_DEFAULT_HISTORY_TURNS 32U
 #define AID_MAX_HISTORY_TURNS 4096U
@@ -48,6 +50,7 @@ typedef struct {
     gboolean version_requested;
     gboolean dump_config;
     gint max_sessions;
+    size_t session_idle_timeout; /* Seconds, main I/O thread only; zero disables UDP expiry. */
     gint max_ai_workers;
     gboolean max_ai_workers_explicit;
     gint max_queued_requests;
@@ -173,6 +176,7 @@ typedef struct {
     guint64 bytes_received;
     guint64 bytes_sent;
     guint64 active_sessions;
+    guint64 expired_udp_sessions;
     pthread_mutex_t mutex;
 } AidStats;
 
@@ -225,6 +229,7 @@ typedef struct AidSession {
 
     guint64 session_id;
     guint64 next_request_id;
+    uint64_t last_activity_ms; /* Monotonic, protected by session mutex. */
 
     AidIoType transport_type;
     gint listener_index;

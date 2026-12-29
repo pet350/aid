@@ -69,6 +69,12 @@ int aid_environment_apply(DaemonContext *daemon_context)
     daemon_context->runtime.verbose = boolean_env("AID_VERBOSE", daemon_context->runtime.verbose);
     daemon_context->runtime.debug = boolean_env("AID_DEBUG", daemon_context->runtime.debug);
     replace_integer_environment(&daemon_context->runtime.max_sessions,"AID_MAX_SESSIONS");
+    const char *idle_timeout = getenv("AID_SESSION_IDLE_TIMEOUT");
+    if (idle_timeout && aid_memory_parse_size(idle_timeout, 0, AID_MAX_SESSION_IDLE_TIMEOUT,
+                                               &daemon_context->runtime.session_idle_timeout)) {
+        daemon_context_error(daemon_context, "invalid AID_SESSION_IDLE_TIMEOUT");
+        return -1;
+    }
     if (environment_value_for("AID_MAX_AI_WORKERS")) daemon_context->runtime.max_ai_workers_explicit = TRUE;
     replace_integer_environment(&daemon_context->runtime.max_ai_workers,"AID_MAX_AI_WORKERS");
     replace_integer_environment(&daemon_context->runtime.max_queued_requests,"AID_MAX_QUEUED_REQUESTS");

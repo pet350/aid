@@ -23,7 +23,7 @@
 #include "plugin_manager.h"
 #include "ldap_auth.h"
 
-const char *const AID_VERSION = "0.5.1-memory-dev3";
+const char *const AID_VERSION = "0.5.1-memory-dev4";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -167,6 +167,7 @@ int main(int argc, char **argv)
             break;
         }
         aid_ldap_service(&daemon_context);
+        aid_session_manager_service(&daemon_context);
     }
 
     daemon_context.runtime.running = FALSE;

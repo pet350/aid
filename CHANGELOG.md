@@ -1,3 +1,18 @@
+## 0.5.1-memory-dev4 (session lifecycle and final memory checkpoint)
+
+- Configurable monotonic UDP idle expiry (default 1800 seconds; 0 disables),
+  startup config/CLI/env and privileged /sessions timeout. Keep busy, queued
+  and LDAP-pending sessions intact; reset privilege and discard RAM
+  conversation state on expiry. Report expirations in /stats.
+- Reap stopped workers promptly in the existing I/O loop, release stream
+  buffers after joining, and fix UNIX EOF while a worker is already idle.
+  Preserve half-close response delivery and validate poll session identity
+  when a descriptor or slot is reused. No new daemon threads or wire changes.
+- Add 64-worker EOF, real UDP/UNIX lifecycle, and 320-turn saturation
+  regressions alongside the existing encrypted client/persistence tests.
+- Text client remains 0.1.8; UUID files, saved titles and AES-GCM format
+  are unchanged.
+
 ## Text client 0.1.8 (memory-dev3 directory diagnostics)
 
 - Explain rejected memory directory permissions, ownership, links, missing

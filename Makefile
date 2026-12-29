@@ -261,4 +261,14 @@ test-memory-unit:
 test-memory: $(TARGET) $(KEYGEN) test-memory-unit
 	$(MAKE) -C clients/aid-text-client
 	$(PYTHON) tests/test_memory.py ./$(TARGET) clients/aid-text-client/aid-text-client
+test-memory: test-session-lifecycle
+
+.PHONY: test-session-reap test-session-lifecycle
+test-session-reap: $(filter-out src/main.o,$(OBJ))
+	mkdir -p tests/build
+	$(CC) $(CFLAGS) -Isrc -o tests/build/test-session-reap tests/test_session_reap.c $(filter-out src/main.o,$(OBJ)) $(LDLIBS)
+	./tests/build/test-session-reap
+test-session-lifecycle: $(TARGET) $(KEYGEN) test-session-reap
+	$(PYTHON) tests/test_session_lifecycle.py ./$(TARGET)
+
 test: test-memory

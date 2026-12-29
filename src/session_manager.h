@@ -16,6 +16,10 @@ int aid_session_manager_enqueue(DaemonContext *daemon_context,
                                 AidSession *session,
                                 const char *payload);
 
+/* Main I/O loop only: retire expired idle UDP sessions and reap stopped workers. */
+void aid_session_manager_service(DaemonContext *daemon_context);
+void aid_session_touch(AidSession *session);
+
 void aid_session_manager_stop(DaemonContext *daemon_context);
 
 void aid_session_manager_wait(DaemonContext *daemon_context);
