@@ -49,16 +49,6 @@ static const char client_help[] =
     "  /colors mode <auto|always|never>\n"
     "                        Set color mode\n"
     "  /colors --help        Show color command usage\n"
-    "  /memory [status|on|off|clear|save|restore]  Manage extended conversation memory\n"
-    "  /memory uuid          Show conversation UUID and title\n"
-    "  /memory name NAME     Set the encrypted conversation title\n"
-    "  /memory list          List saved conversations in --memory-dir\n"
-    "  /memory summary       Show local summary\n"
-    "  /memory summarize     Explicitly summarize older turns (one AI call)\n"
-    "  /memory remember TEXT Save an explicit fact\n"
-    "  /memory forget ID     Remove a remembered fact\n"
-    "  /memory search TEXT   Find remembered facts or recent transcript matches\n"
-    "  /memory facts         List explicit facts\n"
     "  /quit, /exit           Exit the text client\n"
     "  Color values: named colors or #RRGGBB; /color is an alias for /colors.\n"
     "  Local changes apply to the current client session only.";
@@ -96,6 +86,7 @@ static void print_usage(const char *program_name)
     puts("  -v, --version         Show version");
     puts("      --help            Show this help");
     puts(client_help);
+    puts(aid_client_memory_help);
     puts("\nInteractive server commands: /help, /enable, /disable");
     puts("LDAP usernames/passwords are prompted automatically after /enable.");
 }
@@ -344,8 +335,10 @@ int main(int argc, char **argv)
                 else {
                     aid_display_response(&app, response, *command == '/');
                     free(response);
-                    if (!strcmp(command, "/help"))
+                    if (!strcmp(command, "/help")) {
                         aid_display_response(&app, client_help, false);
+                        aid_display_response(&app, aid_client_memory_help, false);
+                    }
                 }
             }
         }

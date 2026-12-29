@@ -1,3 +1,14 @@
+## Text client 0.1.9 (interactive conversation restore)
+
+- Add /memory restore UUID or TITLE and /memory load aliases, without
+  reconnecting. Authenticate and lock the destination before saving and
+  switching away from the current conversation; preserve current memory on
+  errors. Avoid creating an empty untitled file on the first switch.
+- List explicit save/load/restore commands in /help, /memory --help and
+  startup --help. Exact title lookup is bounded and rejects ambiguity.
+- Keep AES-GCM v3 files, UUIDs, password handling and daemon protocol
+  unchanged. Add live encrypted UDP switching and rejection regressions.
+
 ## 0.5.1-memory-dev4 (session lifecycle and final memory checkpoint)
 
 - Configurable monotonic UDP idle expiry (default 1800 seconds; 0 disables),

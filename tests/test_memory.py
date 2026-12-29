@@ -413,6 +413,75 @@ encryption=true
             assert result.returncode == 0, result.stderr
             assert "first-conversation-marker" in PROMPTS[-1] and "second-conversation-marker" not in PROMPTS[-1]
             assert "Title: Fixture Renamed" in result.stdout and first_id in result.stdout
+            # Live restore from the same command line shown by /memory list.
+            # No new blank conversation file on the initial switch.
+            before_files = set(directory.glob("*.aidmem"))
+            before = len(PROMPTS)
+            result = named_client("/help\n/memory --help\n/memory load --help\n"
+                                  "/memory list\n/memory load " + first_id +
+                                  "\n/memory status\n/session memory\nrecall-first-live\n"
+                                  "/memory restore Fixture Beta\n/memory uuid\nrecall-second-live\n"
+                                  "/memory restore " + first_id + "\nrecall-first-again\n/quit\n")
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.count("/memory restore UUID") >= 3, result.stdout
+            assert "/memory save " in result.stdout and "/memory load [UUID|TITLE]" in result.stdout
+            assert result.stdout.count("Memory loaded.") == 3, result.stdout
+            assert "Turns: 0/6" in result.stdout
+            assert "Title: Fixture Renamed" in result.stdout and "Title: Fixture Beta" in result.stdout
+            assert set(directory.glob("*.aidmem")) == before_files
+            assert len(PROMPTS) == before + 3
+            assert "first-conversation-marker" in PROMPTS[-3] and "second-conversation-marker" not in PROMPTS[-3]
+            assert "second-conversation-marker" in PROMPTS[-2] and "first-conversation-marker" not in PROMPTS[-2]
+            assert "recall-first-live" in PROMPTS[-1] and "recall-second-live" not in PROMPTS[-1]
+
+            # New meaningful work is saved automatically before switching;
+            # summaries, facts, transcript and identity stay separate.
+            result = named_client("/memory name Work before switch\n/memory remember outgoing-unique-fact\n"
+                                  "outgoing-unique-turn\nfixture-label-cobalt\n/memory summarize\n/memory restore " + first_id +
+                                  "\n/memory facts\nrecall-after-outgoing\n/quit\n")
+            assert result.returncode == 0 and "Memory loaded." in result.stdout, result
+            outgoing_id = re.search(r"Conversation UUID: ([0-9a-f-]+)", result.stdout).group(1)
+            assert outgoing_id not in (first_id, second_id)
+            assert "outgoing-unique-fact" not in PROMPTS[-1] and "outgoing-unique-turn" not in PROMPTS[-1]
+            result = named_client("/memory restore Work before switch\n/memory facts\nrecall-outgoing\n/quit\n")
+            assert result.returncode == 0 and "Fact 1: outgoing-unique-fact" in result.stdout
+            assert "Compact summary: earlier chat" in PROMPTS[-1] and "first-conversation-marker" not in PROMPTS[-1]
+            assert "fixture-label-cobalt" in PROMPTS[-1]
+
+            # Failure cases leave current data, UUID, title and lock untouched.
+            duplicate = named_client("/quit\n", ("--conversation-name", "Fixture Beta"))
+            assert duplicate.returncode == 0, duplicate.stderr
+            missing_id = str(uuid.uuid4())
+            corrupt_id = str(uuid.uuid4())
+            corrupt = directory / (corrupt_id + ".aidmem")
+            corrupt.write_bytes(b"invalid encrypted file")
+            corrupt.chmod(0o600)
+            second_file = directory / (second_id + ".aidmem")
+            second_bytes = second_file.read_bytes()
+            with open(str(second_file) + ".lock", "r+b") as lock:
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                result = named_client("/memory restore " + second_id +
+                                      "\n/memory restore Fixture Beta\n/memory restore " + missing_id +
+                                      "\n/memory restore " + corrupt_id +
+                                      "\n/memory restore ../escape\n/memory uuid\n/memory facts\n"
+                                      "recall-after-rejection\n/quit\n",
+                                      ("--conversation", outgoing_id))
+            assert result.returncode == 0, result.stderr
+            for expected in ("Cannot lock target", "ambiguous", "not found", "Memory load failed",
+                             "No authenticated saved conversation"):
+                assert expected in result.stderr, (expected, result.stderr)
+            assert "Memory loaded." not in result.stdout
+            assert "Title: Work before switch" in result.stdout
+            assert "Fact 1: outgoing-unique-fact" in result.stdout and "fixture-label-cobalt" in PROMPTS[-1]
+            assert not (directory / (missing_id + ".aidmem")).exists()
+            assert second_file.read_bytes() == second_bytes
+            assert corrupt.read_bytes() == b"invalid encrypted file"
+            # Same UUID must reload the existing lock and discard an unsaved rename.
+            result = named_client("/memory name unsaved-title\n/memory load " + outgoing_id +
+                                  "\n/memory uuid\n/quit\n", ("--conversation", outgoing_id))
+            assert result.returncode == 0 and "Memory loaded." in result.stdout
+            assert result.stdout.count("Title: Work before switch") >= 2
+            print("Live restore: help, UUID/title aliases, autosave, isolation, duplicate/missing/corrupt/locked targets: PASS")
             for invalid in ("../escape", str(uuid.uuid4())):
                 assert named_client("/quit\n", ("--conversation", invalid)).returncode != 0
             swapped_id = str(uuid.uuid4())

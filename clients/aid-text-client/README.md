@@ -1,4 +1,4 @@
-# AID Text Client 0.1.8
+# AID Text Client 0.1.9
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -112,7 +112,10 @@ or other secrets into ordinary chat.
 | /memory off | Disable and clear local RAM only; leave any saved file intact |
 | /memory clear | Clear local memory, configured saved file and current daemon session |
 | /memory save | Save encrypted conversation now |
-| /memory restore, /memory load | Reload the selected saved conversation |
+| /memory restore, /memory load | Reload the selected saved conversation; discard unsaved changes |
+| /memory restore UUID, /memory load UUID | Switch to a saved conversation without restarting |
+| /memory restore TITLE, /memory load TITLE | Switch by exact unique authenticated title (spaces allowed) |
+| /memory --help | Display local memory commands and restore syntax |
 | /memory uuid | Show conversation UUID and title |
 | /memory name NAME | Change the conversation title (save to persist) |
 | /memory list | List encrypted conversations in --memory-dir |
@@ -226,13 +229,34 @@ aid-text-client --host aid.example.org --port 5556 --encrypt \
     --memory-dir "$HOME/.aid-conversations" --conversation UUID_FROM_LIST
 ```
 
-The client also displays the UUID/title at startup and supports `/memory
-uuid`, `/memory name NEW TITLE`, `/memory save`, `/memory restore`, and
-`/memory list`. To switch to another conversation, save/quit and restart
-with its UUID. Different conversations have independent facts, summary and
-raw turns. A restored client is a new unauthenticated daemon session;
-privileges and LDAP passwords are never part of a memory file. The saved
-conversation is independent of the UDP source port. A persistent owner-only
+The client also displays the UUID/title at startup. From 0.1.9 you can
+switch to another saved conversation interactively without restarting:
+
+```text
+/memory list
+/memory restore UUID_FROM_LIST
+/memory load Inventory notes
+/memory status
+```
+
+`load` and `restore` are aliases. Titles are exact and case-sensitive; no
+quotes are needed for names containing spaces. If a title is ambiguous or
+the bounded lookup exceeds 32 candidate files (4096 directory entries),
+use its UUID instead. Direct UUID selection does not require scanning the
+directory. The target must authenticate with the current memory passphrase.
+Untrusted, corrupt, missing, or locked targets leave the active conversation
+unchanged. A successful switch saves outgoing work, unless it is a new
+empty untitled conversation, and clears the current daemon history. Bare
+`/memory restore` reloads the already-selected file and discards unsaved
+changes. UUID/title switching requires `--memory-dir`; plain
+`--memory-file` still supports bare restore. See `/memory --help`, `/help`
+or startup `--help` for the complete command reference.
+
+Different conversations have independent facts, summary and raw turns.
+Switching requires user mode; it does not restore privileges or LDAP
+passwords, which are never part of a memory file. Starting with
+`--conversation UUID` still works and creates a fresh daemon session. The
+saved conversation is independent of the UDP source port. A persistent owner-only
 `.lock` sidecar provides advisory exclusive access across cooperating local
 clients; do not remove it while a client is running.
 

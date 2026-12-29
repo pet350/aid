@@ -10,6 +10,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char aid_client_memory_help[] =
+    "\nLOCAL CONVERSATION MEMORY\n"
+    "-------------------------\n"
+    "  /memory status        Show extended memory settings and current UUID\n"
+    "  /memory on            Enable extended memory\n"
+    "  /memory off           Disable and clear local RAM memory only\n"
+    "  /memory clear         Clear local, saved and daemon conversation memory\n"
+    "  /memory save          Save current conversation to its encrypted file\n"
+    "  /memory restore       Reload the current UUID/file from disk\n"
+    "  /memory restore UUID  Switch to a saved conversation by UUID\n"
+    "  /memory restore TITLE Switch by exact unique saved title (spaces allowed)\n"
+    "  /memory load [UUID|TITLE]  Alias for /memory restore\n"
+    "  /memory uuid          Show conversation UUID and title\n"
+    "  /memory name NAME     Set the encrypted conversation title\n"
+    "  /memory list          List saved conversations in --memory-dir\n"
+    "  /memory summary       Show local summary\n"
+    "  /memory summarize     Explicitly summarize older turns (one AI call)\n"
+    "  /memory remember TEXT Save an explicit fact\n"
+    "  /memory forget ID     Remove a remembered fact\n"
+    "  /memory search TEXT   Find remembered facts or recent transcript matches\n"
+    "  /memory facts         List explicit facts\n"
+    "  /memory --help        Show these local commands\n"
+    "  Switching by UUID/title requires --memory-dir and user mode; outgoing work is saved.\n"
+    "  Bare restore reloads the selected file and discards unsaved changes.";
+
 void aid_client_memory_init(AppContext *app)
 {
     app->memory.max_turns = 500;
@@ -224,6 +249,19 @@ static void memory_status(AppContext *app)
 int aid_client_memory_command(AppContext *app, const char *command)
 {
     if (strcmp(command, "/memory") && strncmp(command, "/memory ", 8)) return 0;
+    const char *restore_selector = NULL;
+    bool restoring = !strcmp(command, "/memory load") || !strcmp(command, "/memory restore");
+    if (!strncmp(command, "/memory load ", 13)) { restoring = true; restore_selector = command + 13; }
+    else if (!strncmp(command, "/memory restore ", 16)) { restoring = true; restore_selector = command + 16; }
+    if (restore_selector) {
+        while (isspace((unsigned char)*restore_selector)) ++restore_selector;
+    }
+    if (!strcmp(command, "/memory --help") || !strcmp(command, "/memory help") ||
+        !strcmp(command, "/memory save --help") ||
+        (restoring && restore_selector && !strcmp(restore_selector, "--help"))) {
+        aid_display_response(app, aid_client_memory_help, false);
+        return 1;
+    }
     if (!strcmp(command, "/memory") || !strcmp(command, "/memory status")) memory_status(app);
     else if (!strcmp(command, "/memory uuid")) {
         if (app->memory.storage.file_path)
@@ -297,25 +335,32 @@ int aid_client_memory_command(AppContext *app, const char *command)
         if (!response) return -1;
         aid_display_response(app, response, true);
         free(response);
-    } else if (!strcmp(command, "/memory save") || !strcmp(command, "/memory load") || !strcmp(command, "/memory restore")) {
+    } else if (!strcmp(command, "/memory save") || restoring) {
         if (!app->memory.storage.file_path) aid_color_error(app, "Start with --memory-file PATH or --memory-dir DIR to enable persistence.");
         else if (app->session.privileged || !app->memory.enabled || !app->memory.negotiated) aid_color_error(app, "Enable negotiated memory in user mode first.");
         else if (!strcmp(command, "/memory save")) {
             if (aid_client_memory_save(app)) aid_color_error(app, "Memory save failed.");
             else puts("Memory saved.");
         } else {
-            if (aid_client_memory_load(app, false)) aid_color_error(app, "Memory load failed; memory unchanged.");
-            else {
+            if (!aid_client_memory_restore(app, restore_selector)) {
                 // Restoring a snapshot must not leave later turns in the daemon's
                 // fallback history if the client subsequently disables memory.
                 char *response = aid_exchange(app, "/session memory clear");
                 if (!response) return -1;
+                const char cleared[] = "Session memory cleared.";
+                bool cleared_ok = !strncmp(response, cleared, sizeof(cleared) - 1);
                 free(response);
-                puts("Memory loaded.");
+                if (!cleared_ok) {
+                    aid_color_error(app, "Daemon memory reset not acknowledged; reconnect to the saved conversation.");
+                    return -1;
+                }
+                printf("Memory loaded.\nConversation UUID: %s\nTitle: %s\nTurns: %zu | Facts: %zu\n",
+                       app->memory.storage.uuid, app->memory.storage.title,
+                       app->memory.history.count, app->memory.facts.count);
             }
         }
     } else {
-        puts("Usage: /memory [status|on|off|clear|save|restore|uuid|name NAME|list|summary|summarize|facts|remember TEXT|forget ID|search TEXT]");
+        aid_display_response(app, aid_client_memory_help, false);
     }
     return 1;
 }

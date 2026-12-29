@@ -468,6 +468,151 @@ int aid_client_memory_save(AppContext *app)
     return valid ? 0 : -1;
 }
 
+/* Only canonical UUID filenames are candidates; never use a title as a path. */
+static bool entry_uuid(const char *name, char uuid[AID_MEMORY_UUID_SIZE])
+{
+    if (strlen(name) != AID_MEMORY_UUID_SIZE - 1 + strlen(MEMORY_SUFFIX) ||
+        strcmp(name + AID_MEMORY_UUID_SIZE - 1, MEMORY_SUFFIX)) return false;
+    memcpy(uuid, name, AID_MEMORY_UUID_SIZE - 1);
+    uuid[AID_MEMORY_UUID_SIZE - 1] = 0;
+    return uuid_valid(uuid);
+}
+
+static bool authenticated_title(ClientMemoryStorage *storage, const char *expected,
+                                char title[AID_MEMORY_TITLE_MAX + 1])
+{
+    char *path = conversation_path(storage->directory, expected);
+    unsigned char *payload = NULL;
+    size_t length = 0;
+    bool encrypted = false, valid = false;
+    char uuid[AID_MEMORY_UUID_SIZE], line[64];
+    if (path && !read_payload(storage, path, false, &payload, &length, &encrypted)) {
+        FILE *file = fmemopen(payload, length, "r");
+        if (file) {
+            valid = encrypted && fgets(line, sizeof(line), file) && !strcmp(line, MEMORY_FILE_HEADER_V3) &&
+                    read_metadata(file, uuid, title) && !strcmp(uuid, expected);
+            fclose(file);
+        }
+    }
+    release_buffer(payload, length);
+    free(path);
+    return valid;
+}
+
+/* Exact, case-sensitive titles only. Fail closed if we cannot establish
+ * uniqueness within the bounded scan; direct UUIDs have no scan limit. */
+static int find_title(AppContext *app, const char *selector, char uuid[AID_MEMORY_UUID_SIZE])
+{
+    ClientMemoryStorage *storage = &app->memory.storage;
+    if (!aid_client_memory_title_valid(selector))
+        return storage_error(app, "Invalid conversation UUID or title.");
+    DIR *directory = opendir(storage->directory);
+    if (!directory) return storage_error(app, "Cannot open memory directory.");
+    size_t scanned = 0, candidates = 0, matches = 0;
+    bool incomplete = false;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(directory);
+        if (!entry) { incomplete = errno != 0; break; }
+        if (++scanned > MEMORY_LIST_SCAN_MAX) { incomplete = true; break; }
+        char expected[AID_MEMORY_UUID_SIZE], title[AID_MEMORY_TITLE_MAX + 1];
+        if (!entry_uuid(entry->d_name, expected)) continue;
+        if (++candidates > MEMORY_LIST_MAX) { incomplete = true; break; }
+        if (authenticated_title(storage, expected, title) && !strcmp(title, selector)) {
+            memcpy(uuid, expected, AID_MEMORY_UUID_SIZE);
+            if (++matches > 1) break;
+        }
+    }
+    closedir(directory);
+    if (matches > 1) return storage_error(app, "Conversation title is ambiguous; restore by UUID instead.");
+    if (incomplete) return storage_error(app, "Title lookup limit reached or directory read failed; restore by UUID instead.");
+    if (!matches) return storage_error(app, "No authenticated saved conversation has that title. Use /memory list.");
+    return 0;
+}
+
+/* Stage and authenticate an entire target before changing the active
+ * conversation. Keep both nonblocking locks until the outgoing save succeeds.
+ * Never lock the same file again in this process (fcntl locks are per-process). */
+int aid_client_memory_restore(AppContext *app, const char *selector)
+{
+    ClientMemoryStorage *storage = &app->memory.storage;
+    char selected_uuid[AID_MEMORY_UUID_SIZE];
+    bool title_selector = selector && !uuid_valid(selector);
+    if (selector) {
+        if (!storage->directory)
+            return storage_error(app, "Selecting another conversation requires --memory-dir; bare restore reloads --memory-file.");
+        if (!title_selector) memcpy(selected_uuid, selector, sizeof(selected_uuid));
+        else if (find_title(app, selector, selected_uuid)) return -1;
+    }
+    if (!selector || !strcmp(selected_uuid, storage->uuid)) {
+        if (aid_client_memory_load(app, false))
+            return storage_error(app, "Memory load failed; memory unchanged. Use /memory list and restore a saved UUID.");
+        return 0;
+    }
+
+    AppContext *candidate = calloc(1, sizeof(*candidate));
+    if (!candidate) return storage_error(app, "Cannot allocate conversation restore state.");
+    ClientMemoryStorage *target = &candidate->memory.storage;
+    target->lock_fd = -1;
+    target->directory = storage->directory;
+    candidate->memory.max_turns = app->memory.max_turns;
+    candidate->memory.max_bytes = app->memory.max_bytes;
+    memcpy(target->uuid, selected_uuid, sizeof(target->uuid));
+    memcpy(target->password, storage->password, sizeof(target->password));
+    target->owned_path = conversation_path(target->directory, target->uuid);
+    target->file_path = target->owned_path;
+    int result = -1;
+    struct stat status;
+    if (!target->file_path) {
+        storage_error(app, "Cannot allocate target conversation path.");
+    } else if (lstat(target->file_path, &status)) {
+        storage_error(app, "Saved conversation not found or inaccessible; memory unchanged.");
+    } else if (!trusted_file(&status)) {
+        storage_error(app, "Unsafe conversation file; memory unchanged.");
+    } else if (lock_conversation(target)) {
+        storage_error(app, "Cannot lock target conversation (already open or unsafe lock); memory unchanged.");
+    } else if (aid_client_memory_load(candidate, false)) {
+        storage_error(app, "Memory load failed (wrong passphrase, corrupt file or UUID mismatch); memory unchanged.");
+    } else if (title_selector && strcmp(target->title, selector)) {
+        storage_error(app, "Saved title changed during selection; restore by UUID instead.");
+    } else {
+        /* Save outgoing work, but don't create a blank untitled file merely
+         * because a new client was started to open an existing conversation. */
+        bool save_current = app->memory.history.count || app->memory.summary.text ||
+            app->memory.facts.count || strcmp(storage->title, "Untitled conversation");
+        if (!save_current) {
+            if (lstat(storage->file_path, &status) == 0 || errno != ENOENT) save_current = true;
+        }
+        if (save_current && aid_client_memory_save(app)) {
+            storage_error(app, "Cannot save current conversation; switch cancelled, memory unchanged.");
+        } else {
+            aid_client_memory_clear(app);
+            app->memory.history = candidate->memory.history;
+            memset(&candidate->memory.history, 0, sizeof(candidate->memory.history));
+            app->memory.summary.text = candidate->memory.summary.text;
+            candidate->memory.summary.text = NULL;
+            app->memory.facts = candidate->memory.facts;
+
+            close(storage->lock_fd);
+            free(storage->owned_path);
+            storage->owned_path = target->owned_path;
+            storage->file_path = target->file_path;
+            storage->lock_fd = target->lock_fd;
+            memcpy(storage->uuid, target->uuid, sizeof(storage->uuid));
+            memcpy(storage->title, target->title, sizeof(storage->title));
+            storage->import_legacy = false;
+            target->owned_path = NULL;
+            target->file_path = NULL;
+            target->lock_fd = -1;
+            result = 0;
+        }
+    }
+    aid_client_memory_shutdown(candidate);
+    OPENSSL_cleanse(candidate, sizeof(*candidate));
+    free(candidate);
+    return result;
+}
+
 int aid_client_memory_list(AppContext *app)
 {
     ClientMemoryStorage *storage = &app->memory.storage;
@@ -479,29 +624,11 @@ int aid_client_memory_list(AppContext *app)
     struct dirent *entry;
     while (shown < MEMORY_LIST_MAX && scanned < MEMORY_LIST_SCAN_MAX && (entry = readdir(directory))) {
         ++scanned;
-        if (strlen(entry->d_name) != AID_MEMORY_UUID_SIZE - 1 + strlen(MEMORY_SUFFIX) ||
-            strcmp(entry->d_name + AID_MEMORY_UUID_SIZE - 1, MEMORY_SUFFIX)) continue;
-        char expected[AID_MEMORY_UUID_SIZE];
-        memcpy(expected, entry->d_name, AID_MEMORY_UUID_SIZE - 1);
-        expected[AID_MEMORY_UUID_SIZE - 1] = 0;
-        if (!uuid_valid(expected)) continue;
+        char expected[AID_MEMORY_UUID_SIZE], title[AID_MEMORY_TITLE_MAX + 1];
+        if (!entry_uuid(entry->d_name, expected)) continue;
         ++shown;
-        char *path = conversation_path(storage->directory, expected);
-        unsigned char *payload = NULL;
-        size_t length = 0;
-        bool encrypted = false, valid = false;
-        char title[AID_MEMORY_TITLE_MAX + 1], uuid[AID_MEMORY_UUID_SIZE], line[64];
-        if (path && !read_payload(storage, path, false, &payload, &length, &encrypted)) {
-            FILE *file = fmemopen(payload, length, "r");
-            if (file) {
-                valid = encrypted && fgets(line, sizeof(line), file) && !strcmp(line, MEMORY_FILE_HEADER_V3) &&
-                        read_metadata(file, uuid, title) && !strcmp(uuid, expected);
-                fclose(file);
-            }
-        }
+        bool valid = authenticated_title(storage, expected, title);
         printf("%s | %s\n", expected, valid ? title : "(locked or invalid)");
-        release_buffer(payload, length);
-        free(path);
     }
     if (!shown) puts("No saved conversations.");
     if (shown == MEMORY_LIST_MAX || scanned == MEMORY_LIST_SCAN_MAX) puts("List limit reached; open other conversations by UUID.");

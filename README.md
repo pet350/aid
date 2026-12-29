@@ -43,7 +43,7 @@ The standalone C [AID text client](clients/aid-text-client/README.md) is
 maintained here in `clients/aid-text-client/` with its own version, source,
 Makefile and tests. Its build is independent of the daemon and uses OpenSSL
 without GTK or GLib. Build from the full repository (shared C memory modules
-are in `common/`). Version 0.1.8 supports optional extended conversation memory,
+are in `common/`). Version 0.1.9 supports optional extended conversation memory,
 configurable terminal colors,
 prompt-aware LDAP and local-password authentication, AID1 UDP and local UNIX
 sockets. Interactive /help appends the local client command reference,
@@ -375,7 +375,7 @@ existing AI-worker slot: opt in only when extra latency/quota is acceptable.
 
 ### Extended client memory (optional)
 
-The 0.1.8 text client can retain up to 500 complete turns or 4 MiB locally
+The 0.1.9 text client can retain up to 500 complete turns or 4 MiB locally
 and send up to 8192 bytes of selected context per ordinary chat request.
 Selection uses recent turns and simple keyword matching against earlier
 turns. Context may help the AI recall an older fact, but is not guaranteed
@@ -396,7 +396,10 @@ aid-text-client --socket /run/aid/aid.sock --memory-file "$HOME/aid-chat.memory"
 The file is optional, owner-only and **AES-256-GCM encrypted at rest**,
 with a separate passphrase requested by the client. UUID-named files,
 encrypted titles, offline listing, and save/restore are available with
-`--memory-dir`, `--conversation` and `--memory-list`. Legacy plaintext
+`--memory-dir`, `--conversation` and `--memory-list`. Interactive
+`/memory restore UUID` or `/memory load TITLE` switches to another saved
+conversation, saving outgoing work first. Bare restore reloads the current
+file. See `/memory --help` for syntax. Legacy plaintext
 files require an explicit `--memory-import-legacy` migration. No daemon
 storage, provider calls or new library dependencies are needed. Do not
 record secrets in ordinary chat. AID1 itself lacks authentication and replay protection;
