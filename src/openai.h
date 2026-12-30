@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // openai.h
-// header file for handling OpenAI
+// Header file for handling OpenAI
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

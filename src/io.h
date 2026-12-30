@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // io.h
-// Header file for handling IO operations
+// Header file for handling I/O operations
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

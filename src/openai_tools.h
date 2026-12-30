@@ -1,4 +1,9 @@
-// Part of AID. OpenAI-compatible Chat Completions tool protocol.
+// Part of AID the Artificial Intelligence Daemon
+// openai_tools.h
+// Header file for the OpenAI-compatible Chat Completions tool protocol
+// By: Peter Talbott
+// Assisted by: OpenAI
+
 #ifndef AID_OPENAI_TOOLS_H
 #define AID_OPENAI_TOOLS_H
 

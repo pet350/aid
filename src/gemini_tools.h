@@ -1,3 +1,9 @@
+// Part of AID the Artificial Intelligence Daemon
+// gemini_tools.h
+// Header file for Gemini tool protocol handling
+// By: Peter Talbott
+// Assisted by: OpenAI
+
 #ifndef AID_GEMINI_TOOLS_H
 #define AID_GEMINI_TOOLS_H
 

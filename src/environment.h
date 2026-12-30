@@ -1,4 +1,4 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // environment.h
 // Header file for handling environment variables
 // By: Peter Talbott

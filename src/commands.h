@@ -1,4 +1,4 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // commands.h
 // Header file for handling command line options
 // By: Peter Talbott

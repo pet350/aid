@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // session_manager.h
-// header file for handling multiple AI Sessions at once
+// Header file for handling multiple AI sessions at once
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

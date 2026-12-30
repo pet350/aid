@@ -1,6 +1,6 @@
-// Part of AID the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // main.h
-// Header file for main application
+// Header file for the main application
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

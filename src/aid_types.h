@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // aid_types.h
-// header file for AI type if glib.h exists
+// Header file for portable GLib-compatible types
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

@@ -1,5 +1,9 @@
-// Part of AID. Provider-independent automatic tool catalog and dispatch.
-// By Peter Talbott, assisted by OpenAI.
+// Part of AID the Artificial Intelligence Daemon
+// ai_tools.h
+// Header file for provider-independent automatic tool catalog and dispatch
+// By: Peter Talbott
+// Assisted by: OpenAI
+
 #ifndef AID_AI_TOOLS_H
 #define AID_AI_TOOLS_H
 

@@ -1,3 +1,9 @@
+// Part of AID the Artificial Intelligence Daemon
+// file_transfer.h
+// Header file for daemon-owned TCP/TLS file delivery
+// By: Peter Talbott
+// Assisted by: OpenAI
+
 #ifndef AID_FILE_TRANSFER_H
 #define AID_FILE_TRANSFER_H
 #include "daemon_context.h"

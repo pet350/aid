@@ -1,5 +1,8 @@
 // Part of AID the Artificial Intelligence Daemon
-// help.h - interactive command reference
+// help.h
+// Header file for the interactive command reference
+// By: Peter Talbott
+// Assisted by: OpenAI
 
 #ifndef AID_HELP_H
 #define AID_HELP_H

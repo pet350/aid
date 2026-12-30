@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // ai_provider.h
-// header file for AI Provider selection
+// Header file for AI provider selection
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

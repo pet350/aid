@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // auto_chunk.h
-// header file for handling large amount of data into chunks of data
+// Header file for splitting large data into chunks
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

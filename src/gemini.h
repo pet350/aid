@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // gemini.h
-// Header file for handling Gemini specific AI
+// Header file for handling Gemini-specific AI
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

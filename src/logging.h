@@ -1,4 +1,4 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // logging.h
 // Header file for handling log output
 // By: Peter Talbott

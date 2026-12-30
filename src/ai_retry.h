@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // ai_retry.h
-// header file for AI retry handling
+// Header file for AI retry handling
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

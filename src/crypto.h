@@ -1,6 +1,6 @@
-// Part of aid the Artificial intelligence Daemon
+// Part of AID the Artificial Intelligence Daemon
 // crypto.h
-// header file for encrypting / decrypting data
+// Header file for encrypting and decrypting data
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 10/2026

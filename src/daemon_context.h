@@ -43,20 +43,23 @@ typedef enum {
 } AidIoType;
 
 typedef struct {
-    gboolean initialized;
-    gboolean foreground;
     atomic_bool verbose;
     atomic_bool debug;
     atomic_bool running;
+
+    gboolean initialized;
+    gboolean foreground;
     gboolean help_requested;
     gboolean version_requested;
     gboolean dump_config;
-    gint max_sessions;
-    size_t session_idle_timeout; /* Seconds, main I/O thread only; zero disables UDP expiry. */
-    gint max_ai_workers;
     gboolean max_ai_workers_explicit;
+
+    gint max_sessions;
+    gint max_ai_workers;
     gint max_queued_requests;
     gint max_listeners;
+
+    size_t session_idle_timeout; /* Seconds, main I/O thread only; zero disables UDP expiry. */
 } AidRuntime;
 
 typedef struct {
@@ -124,6 +127,7 @@ typedef struct {
     gboolean was_chunked;
     gboolean processing;
     gboolean complete;
+
     size_t max_chunk;
     size_t overlap;
     size_t original_size;
@@ -136,12 +140,14 @@ typedef struct {
 
 typedef struct {
     AidIoType type;
+
     gchar *unix_path;
     gchar *bind_address;
     gchar *serial_device;
     gchar parity;
     gchar *terminator;
     gchar *response_terminator;
+
     gint udp_port;
     gint baud;
     gint data_bits;
@@ -155,7 +161,9 @@ typedef struct {
     gboolean opened;
     gboolean encryption_enabled;
     gboolean encryption_override_set;
+
     AidIoType type;
+
     gchar *name;
     gchar *unix_path;
     gchar *bind_address;
@@ -163,12 +171,13 @@ typedef struct {
     gchar parity;
     gchar *terminator;
     gchar *response_terminator;
+    gchar *last_error;
+
     gint udp_port;
     gint baud;
     gint data_bits;
     gint stop_bits;
     gint fd;
-    gchar *last_error;
 } AidListener;
 
 typedef struct {
@@ -188,13 +197,16 @@ typedef struct {
 
 typedef struct AidRequest {
     guint64 request_id;
+    guint64 auth_generation; /* Authorization snapshot at enqueue. */
+
     gchar *payload;
     char *client_context; /* Non-NULL for a v1 client-owned context request. */
+
     gboolean plugin_request;
     gboolean summary_request;
     gboolean privileged_at_enqueue;
+
     struct AidRequest *next;
-    guint64 auth_generation; /* Authorization snapshot at enqueue. */
 } AidRequest;
 
 typedef struct DaemonContext DaemonContext;
@@ -219,46 +231,47 @@ typedef struct {
 } AidSessionAuth;
 
 typedef struct AidSession {
+    DaemonContext *owner_context;
+
     gboolean initialized;
     gboolean active;
     gboolean stopping;
     gboolean thread_started;
     gboolean connection_open;
     gboolean input_closed;
-    AidPrivilegeLevel privilege_level;
-    AidSessionAuth auth;
     gboolean request_active;
+
+    gint listener_index;
+    gint client_fd;
+
+    gchar *input_buffer;
+
+    AidChunk chunk;
+    AidIoType transport_type;
+    AidPrivilegeLevel privilege_level;
+    AidRequest *request_head;
+    AidRequest *request_tail;
+    AidSessionAuth auth;
+    AidSessionMemory memory;
 
     guint64 session_id;
     guint64 next_request_id;
-    uint64_t last_activity_ms; /* Monotonic, protected by session mutex. */
-
-    AidIoType transport_type;
-    gint listener_index;
-    gint client_fd;
-    struct sockaddr_storage udp_peer;
-    socklen_t udp_peer_len;
-
-    pthread_t thread;
-    DaemonContext *owner_context;
-    pthread_mutex_t mutex;
-    pthread_cond_t condition;
-
-    AidRequest *request_head;
-    AidRequest *request_tail;
-    size_t queued_requests;
-
-    gchar *input_buffer;
-    size_t input_length;
-    size_t input_capacity;
-
-    AidSessionMemory memory;
-
     guint64 requests_received;
     guint64 requests_completed;
     guint64 requests_failed;
 
-    AidChunk chunk;
+    struct sockaddr_storage udp_peer;
+
+    socklen_t udp_peer_len;
+    uint64_t last_activity_ms; /* Monotonic, protected by session mutex. */
+
+    pthread_t thread;
+    pthread_mutex_t mutex;
+    pthread_cond_t condition;
+
+    size_t input_length;
+    size_t input_capacity;
+    size_t queued_requests;
 } AidSession;
 
 /* LDAP configuration is immutable after startup. Only the LDAP worker
@@ -379,27 +392,26 @@ typedef struct {
     AidFileOffer offers[AID_FILE_TRANSFER_OFFERS];
 } AidFileTransferContext;
 
+// Daemon Context -- All variables reside in subsystem structures for modularity.
 struct DaemonContext {
-    AidRuntime runtime;
-    AidMemoryConfig memory;
-    AidLogging logging;
-    AidFiles files;
-    AidProvider provider;
-    AidSecurity security;
-    AidRetry retry;
-    AidChunk chunk;
-    AidIO io;
-    AidStats stats;
-    AidError error;
-    AidLdapContext ldap;
-    AidPluginContext plugins;
-
-    AidSessionRegistry sessions;
-    AidListenerRegistry listeners;
-    AidFlowControl flow_control;
-    AidFileTransferContext transfers;
+    AidRuntime runtime;                 // Daemon runtime variables
+    AidMemoryConfig memory;             // Daemon Memory Configuration
+    AidLogging logging;                 // Daemon logging variables
+    AidFiles files;                     // Daemon files used for runtime
+    AidProvider provider;               // Daemon AI Provider Configuration
+    AidSecurity security;               // Daemon security settings
+    AidRetry retry;                     // Daemon AI retry variables
+    AidChunk chunk;                     // Daemon Data Chunks
+    AidIO io;                           // Daemon Input/Output variables
+    AidStats stats;                     // Daemon Statistics
+    AidError error;                     // Daemon Error storage
+    AidLdapContext ldap;                // Daemon LDAP authentication
+    AidPluginContext plugins;           // Daemon Plugin Variables
+    AidSessionRegistry sessions;        // Daemon Session Structure Registry Array
+    AidListenerRegistry listeners;      // Daemon I/O Listeners (UDP, Unix Socket, Serial)
+    AidFlowControl flow_control;        // Daemon flow control and shared worker admission
+    AidFileTransferContext transfers;   // Daemon TCP/TLS file delivery
 };
-
 
 typedef struct {
     char *mem;
@@ -410,7 +422,6 @@ typedef struct {
     DaemonContext *d;
     char *url;
 } Req;
-
 
 void daemon_context_init(DaemonContext *daemon_context);
 void daemon_context_free(DaemonContext *daemon_context);
