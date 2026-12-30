@@ -1,10 +1,10 @@
 # AID native plugins (ABI 1)
 
-The 0.5.0 LDAP milestone is the stable base; 0.5.1-ldap-admin-dev1 continues the
+The 0.5.0 LDAP milestone is the stable base; 0.5.1-web-search-dev1 continues the
 optional plugin expansion. See [maps setup](plugins/maps/README.md) and
 [calculator setup](plugins/calculator/README.md), and
 [recipes setup](plugins/recipes/README.md), [DNS setup](plugins/dns/README.md),
-and [LDAP administration setup](plugins/ldap/README.md).
+[LDAP administration setup](plugins/ldap/README.md), and [web search setup](plugins/web/README.md).
 Existing plugin ABI remains unchanged.
 
 ## DaemonContext ownership (dev3a)
@@ -43,7 +43,7 @@ sudo make PREFIX=/usr install-example-plugin
 ```
 
 The default prefix is /usr/local; use the same PREFIX and PLUGIN_DIR for both
-build and install. The example, weather, maps, calculator, recipes, DNS and LDAP .so files are NOT installed by ordinary make install. See
+build and install. The example, weather, maps, calculator, recipes, DNS, LDAP and web .so files are NOT installed by ordinary make install. See
 [weather plugin setup and commands](plugins/weather/README.md).
 The install target installs the SDK header and creates the plugin directory.
 The GitHub development branch retains the existing systemd service unit.
@@ -439,7 +439,10 @@ provider support and UNIX/serial tests still need target-system verification.
     LDAP admin dev1 adds confirmed local add/metadata modification;
     dev2 adds separately gated rename, single-entry delete and additive custom
     AD/OpenLDAP schema definitions. Stronger transport remains a future task.
-11. Web search and public business directory lookup: next optional plugin.
+11. [Web search](plugins/web/README.md): web-search-dev1 adds SearXNG search,
+    source links, numbered session results, public business contact searches
+    and Gemini tool dispatch. Controlled live webpage retrieval and dedicated
+    business directory providers are next.
 12. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 

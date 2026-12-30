@@ -1,4 +1,4 @@
-# AID 0.5.1-ldap-write-dev2 — confirmed record and custom schema administration and bounded conversation memory
+# AID 0.5.1-web-search-dev1 — live web search and public business discovery
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -20,6 +20,12 @@ adds read-only A, AAAA, PTR, MX, NS, CNAME, TXT, SOA, SRV and CAA records
 using /dns or automatic AI tools and the daemon host's configured resolver.
 It requires no API key or extra runtime library; use trusted clients and
 consider internal DNS disclosure before enabling automatic tools.
+The optional [web search module](plugins/web/README.md) adds public web
+and business search with source links using an administrator-selected
+SearXNG instance. /web and /business work manually and as automatic AI
+tools; results are numbered and scoped to the current session. No direct
+webpage fetch or verified contact directory in this first checkpoint.
+See its README for configuration, private service setup and limits.
 The optional [LDAP administration module](plugins/ldap/README.md) adds
 privileged directory search, record viewing, tree, RootDSE and schema discovery.
 Local UNIX is supported by default; ALLOW_ENCRYPTED_UDP=Yes in the private

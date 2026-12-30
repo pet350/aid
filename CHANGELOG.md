@@ -1,3 +1,16 @@
+## 0.5.1-web-search-dev1 (public web search checkpoint)
+
+- web.so 0.1.0 optional native plugin, configured SearXNG JSON search
+  endpoint, /web, /business, numbered results, /web sources and /web show N.
+- Ordinary manual and structured AI tool search; targeted public business
+  name/category and location search, unverified source snippets and URLs.
+- No arbitrary webpage fetch, no private-person directory, no external API key.
+- Verified TLS by default, explicit private HTTP opt-in, no redirects or
+  automatic proxies, 512 KiB body limit, finite timeouts, search budget and
+  four concurrent transfers, bounded per-session result selection.
+- Standalone build/install/test targets and local HTTP plus real-daemon
+  Gemini fixtures. No new ABI, daemon dependency or text-client change.
+
 ## 0.5.1-ldap-write-dev2 (LDAP administration completion checkpoint)
 
 - ldap.so 0.4.0: independently opt-in single-entry delete and same-parent

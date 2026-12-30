@@ -68,7 +68,7 @@ $(CRYPT): src/crypt_tool.o src/crypto.o
 WEATHER_SRC = plugins/weather/weather.c plugins/weather/weather_http.c plugins/weather/weather_data.c
 WEATHER_HEADERS = plugins/weather/weather.h include/aid_plugin.h
 WEATHER_PKGS = libcurl json-c
-plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes plugin-dns
+plugins: plugins/example/example.so plugin-weather plugin-maps plugin-calculator plugin-recipes plugin-dns plugin-web
 ifeq ($(WITH_LDAP),1)
 plugins: plugin-ldap
 endif
@@ -137,6 +137,23 @@ test-dns: plugin-dns
 	mkdir -p tests/build
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags json-c) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -DAID_DNS_TEST -o tests/build/dns-test.so $(DNS_SRC) $(shell pkg-config --libs json-c)
 	$(PYTHON) tests/test_dns.py tests/build/dns-test.so plugins/dns/dns.so $(DNS_DAEMON)
+# Web search is optional and uses existing libcurl/json-c dependencies.
+.PHONY: plugin-web install-web-plugin test-web
+WEB_SRC = plugins/web/web.c plugins/web/web_config.c plugins/web/web_http.c plugins/web/web_results.c
+WEB_HEADERS = plugins/web/web.h include/aid_plugin.h
+WEB_PKGS = libcurl json-c
+plugin-web: plugins/web/web.so
+plugins/web/web.so: $(WEB_SRC) $(WEB_HEADERS)
+	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEB_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEB_SRC) $(shell pkg-config --libs $(WEB_PKGS)) -pthread
+install-web-plugin: plugin-web
+	install -Dm755 plugins/web/web.so $(DESTDIR)$(PLUGIN_DIR)/web.so
+	install -Dm644 plugins/web/web.env.example $(DESTDIR)$(PREFIX)/share/aid/web.env.example
+test-web: plugin-web
+ifeq ($(WITH_PLUGINS),1)
+test-web: $(TARGET)
+endif
+test-web:
+	$(PYTHON) tests/test_web.py plugins/web/web.so $(WEATHER_DAEMON)
 # LDAP administration is a separate module; standalone target works even
 # with WITH_LDAP=0 when OpenLDAP development libraries are installed.
 .PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin test-ldap-write
@@ -210,7 +227,7 @@ test-ai-tools: $(TARGET) $(KEYGEN) plugin-weather
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -fPIC -shared -o tests/build/tool-fixture.so tests/tool_fixture.c
 	$(PYTHON) tests/test_ai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
 	$(PYTHON) tests/test_openai_tools.py ./$(TARGET) tests/build/weather-ai-test.so tests/build/tool-fixture.so
-test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes test-dns
+test: test-plugins test-weather test-ai-tools test-maps test-calculator test-recipes test-dns test-web
 endif
 
 # Focused retry safety tests; optionally pass RETRY_TEST_SANITIZERS to GCC/Clang.
@@ -233,7 +250,7 @@ test: $(TARGET) $(KEYGEN) $(CRYPT) test-chunk test-retry
 clean:
 	rm -rf tests/build
 	rm -f $(BUILD_CONFIG) $(BUILD_CONFIG).tmp
-	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so plugins/dns/dns.so plugins/ldap/ldap.so
+	rm -f plugins/example/example.so plugins/example/example.d plugins/weather/weather.so plugins/maps/maps.so plugins/calculator/calculator.so plugins/recipes/recipes.so plugins/dns/dns.so plugins/ldap/ldap.so plugins/web/web.so
 	rm -f $(OBJ) $(DEP) src/keygen.o src/crypt_tool.o $(TARGET) $(KEYGEN) $(CRYPT)
 install: $(TARGET) $(KEYGEN) $(CRYPT)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/sbin/aid
