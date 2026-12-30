@@ -1,11 +1,11 @@
-# Web search plugin 0.2.0
+# Web search plugin 0.3.0
 
-AID 0.5.1-web-search-dev2 extends the optional `web.so` native ABI 1 module.
+AID 0.5.1-web-search-dev3 extends the optional `web.so` native ABI 1 module.
 It uses an administrator-configured SearXNG instance to retrieve current
 public web search snippets and source URLs. Both manual commands and
 automatic AI tool calls use the current AID session worker. It adds no
 daemon library dependency and creates no resident worker threads. The
-plugin uses libcurl, json-c and pthreads already used by AID.
+plugin uses libcurl, json-c, OpenSSL and pthreads already used by AID.
 
 This checkpoint supports searching, public business contact search,
 numbered search results, and optional public HTTPS page retrieval from the
@@ -198,6 +198,107 @@ For example:
     numbers and websites. Cite the sources, and say when a number is
     not available.
 
+## Confirmed server file downloads (Dev3)
+
+Downloads are separate from page text extraction. Files are stored only on
+the daemon host and streamed to disk, not buffered into a chat message.
+Create a dedicated private directory owned by the daemon service account;
+for the default root-run daemon on Jakku:
+
+    install -d -m 0700 -o root -g root /var/lib/aid/downloads
+
+Keep its parent directories administrator-controlled. Do not put this
+directory inside an executable, plugin, web-served, or configuration tree.
+The final directory must be owner-only mode 0700 and all path components
+must be real directories (no symlinks). The plugin does not create them.
+If enabled with an invalid directory the plugin fails initialization.
+
+Add to the existing /etc/aid/web.env (preserve the SearXNG settings):
+
+    AID_WEB_DOWNLOAD_ENABLED=1
+    AID_WEB_DOWNLOAD_DIR=/var/lib/aid/downloads
+    AID_WEB_DOWNLOAD_MAX_BYTES=104857600
+    AID_WEB_DOWNLOAD_TOTAL_BYTES=1073741824
+    AID_WEB_DOWNLOAD_MAX_FILES=256
+    AID_WEB_DOWNLOAD_TIMEOUT=300
+    AID_WEB_DOWNLOAD_MAX_ACTIVE=2
+    AID_WEB_DOWNLOAD_SHA256=1
+    AID_WEB_ALLOW_AI_DOWNLOAD=0
+    AID_WEB_DOWNLOAD_ALLOW_ENCRYPTED_UDP=0
+
+Restart AID. Use a local UNIX socket and /enable. The preview can be created
+with /web download N or /webdownload N for a recent search result, or
+with /webdownload https://example.org/path/to/file.pdf. No disk or network
+operation occurs during preview. Review the exact initial URL, destination,
+limit and randomly generated approval ID; then manually enter the displayed
+command:
+
+    /webdownload confirm ID
+
+Use /webdownload pending to review the current proposal, /webdownload cancel
+to discard it, /webdownload list to see recent receipts for the current
+authorization session, and /webdownload status for settings. /web downloads
+points to the privileged list; /web download status shows basic state.
+The actual download operation requires privileged EXEC and a local UNIX
+socket. To explicitly permit it on encrypted UDP, set
+AID_WEB_DOWNLOAD_ALLOW_ENCRYPTED_UDP=1; never permitted on plaintext UDP
+or serial. Legacy AID1 lacks authentication/replay protection: use only on
+an independently protected trusted network, not directly over the Internet.
+
+Approval expires after 120 seconds, is tied to session and authorization
+generation, and consumed before any attempt (even a failed download);
+a fresh preview is needed to retry. One pending approval per session;
+a new proposal replaces it. AI proposals are separately disabled by
+default. With AID_WEB_ALLOW_AI_DOWNLOAD=1, the webrequest tool can propose
+a recent result or explicit HTTPS URL but cannot confirm, write or fetch.
+Ask the AI while in AID# and manually review /webdownload pending before
+confirming. The authorization epoch is enforced on confirmation, and the
+AI receives neither the approval ID nor the server filesystem path.
+
+The exact binary response after HTTP transfer/content decoding is written
+into an exclusive 0600 .part file; only a successful, synced response
+with HTTP 200 is published using a non-overwriting hard link in the same
+directory, then the partial file is removed. Names are a random hex ID
+plus a sanitized basename of the original URL. Web-provided filenames
+(Content-Disposition), caller-supplied filesystem paths and redirects'
+filenames are ignored. No automatic execution, extraction, rendering or
+file serving. Verify the source and inspect untrusted files before use.
+SHA-256 (enabled by default) identifies the saved bytes; it does not prove
+the file is safe or authentic without an independently trusted expected hash.
+
+Redirects and socket destinations use the same verified public HTTPS
+policy as page retrieval (max three redirects, port 443 only, no proxies
+or authentication). The per-file bound applies to decompressed bytes;
+the total network deadline spans redirects. With long downloads, set the
+client timeout longer than the download timeout. File and directory I/O
+may take additional time. No background worker or asynchronous progress
+messages; optional AID_WEB_DEBUG=1 logs progress every 8 MiB and completion
+is logged regardless of debug level, without URLs or file contents.
+
+Storage settings are bounded as follows:
+- AID_WEB_DOWNLOAD_ENABLED, AID_WEB_ALLOW_AI_DOWNLOAD,
+  AID_WEB_DOWNLOAD_ALLOW_ENCRYPTED_UDP: 0 (default) or 1.
+- AID_WEB_DOWNLOAD_DIR: absolute path, at most 512 bytes.
+- AID_WEB_DOWNLOAD_MAX_BYTES: 1–1073741824 (default 104857600).
+- AID_WEB_DOWNLOAD_TOTAL_BYTES: 1–2147483647 (default 1073741824),
+  at least the per-file limit.
+- AID_WEB_DOWNLOAD_MAX_FILES: 1–4096 (default 256).
+- AID_WEB_DOWNLOAD_TIMEOUT: 1–900 seconds (default 300).
+- AID_WEB_DOWNLOAD_MAX_ACTIVE: 1–4 (default 2), also shares search/page
+  concurrency and request quota.
+- AID_WEB_DOWNLOAD_SHA256: 1 (default) or 0.
+
+The directory quota checks all existing files, including orphan partials,
+and reserves the configured maximum size for each concurrent download.
+This is conservative and may reject a small file when available capacity
+is less than a full reservation. Use a dedicated filesystem/disk quota
+as an additional hard limit. Failed transfers remove their partial file
+when possible; a crash or filesystem error may leave it behind. Administrators
+must clean up saved files and orphan partials on the server. Receipts are
+limited to 32 recent downloads in RAM, scoped to session and authorization
+epoch; they are not a persistent catalog. Files survive service restart.
+No TCP listener or client file-transfer protocol exists yet.
+
 ## Resource and trust boundaries
 
 - Search requests use only the administrator-specified endpoint; queries
@@ -254,6 +355,11 @@ loopback exception that is not compiled into the production plugin.
 Live site behavior depends on remote servers; fixture tests do not prove
 that any particular website permits or supports extraction.
 
-Future releases: a dedicated business directory provider with structured
+Future releases: Dev4 client transfer over verified TLS/TCP on the same
+numeric port as the UDP listener, with an ephemeral listener, short-lived
+single-use transfer credentials, bounded concurrent transfers, authenticated
+control channel and integrity checks. Requires the client's TCP port to
+be reachable through firewalls/NAT; this is a design direction, not a
+feature implemented here. A dedicated business directory provider with structured
 public contact fields, optional additional search backends, caching policy
 per provider and further transport/authentication hardening.

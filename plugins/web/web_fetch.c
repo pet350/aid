@@ -1,4 +1,4 @@
-/* Read only public HTTPS text pages selected from the current session.
+/* Shared public HTTPS transfer for text pages and confirmed downloads.
  * Redirects are processed explicitly, with fresh connections and actual
  * socket address checks at every hop. No proxy, cookies, auth or scripts. */
 #define _POSIX_C_SOURCE 200809L
@@ -13,11 +13,13 @@
 #include <unistd.h>
 
 typedef struct {
-    char *data;
+    WebTransferWrite write;
+    void *sink;
     size_t used;
     size_t limit;
     bool oversized;
     bool denied;
+    bool sink_failed;
 #ifdef AID_WEB_TEST
     unsigned test_port;
 #endif
@@ -32,7 +34,10 @@ static size_t receive_page(char *data, size_t size, size_t count, void *userdata
         transfer->oversized = true;
         return 0;
     }
-    memcpy(transfer->data + transfer->used, data, bytes);
+    if (!transfer->write(transfer->sink, data, bytes)) {
+        transfer->sink_failed = true;
+        return 0;
+    }
     transfer->used += bytes;
     return bytes;
 }
@@ -85,10 +90,12 @@ static bool is_redirect(long status)
     return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
 }
 
-bool web_fetch_page(WebRequestContext *request, const char *url,
-                    char *text, size_t capacity, char *final_url, bool *truncated)
+bool web_https_transfer(WebRequestContext *request, const char *url,
+                        unsigned timeout, size_t limit, WebTransferReset reset,
+                        WebTransferWrite write, void *sink, WebTransferResult *result)
 {
     const WebConfig *config = &request->plugin->config;
+    char *final_url = result->final_url;
     bool success = false;
     if (!web_page_url_allowed(url)) {
         snprintf(request->error, sizeof(request->error), "Web: page URL blocked (public HTTPS on port 443 only).");
@@ -105,12 +112,9 @@ bool web_fetch_page(WebRequestContext *request, const char *url,
         snprintf(request->error, sizeof(request->error), "Web: monotonic clock unavailable.");
         return false;
     }
-    int64_t deadline = started + (int64_t)config->fetch_timeout_seconds * 1000;
-    WebPageTransfer transfer = {.data = malloc((size_t)config->fetch_max_bytes), .limit = config->fetch_max_bytes};
-    if (!transfer.data) {
-        snprintf(request->error, sizeof(request->error), "Web: out of memory.");
-        return false;
-    }
+    int64_t deadline = started + (int64_t)timeout * 1000;
+    WebPageTransfer transfer = {.write = write, .sink = sink, .limit = limit};
+    memset(result, 0, sizeof(*result));
     memcpy(final_url, url, strlen(url) + 1);
     for (unsigned hop = 0; hop <= WEB_FETCH_MAX_REDIRECTS; ++hop) {
         int64_t now = monotonic_ms();
@@ -123,6 +127,10 @@ bool web_fetch_page(WebRequestContext *request, const char *url,
             snprintf(request->error, sizeof(request->error), "Web: redirect URL blocked (public HTTPS on port 443 only).");
             break;
         }
+        if (!reset(sink)) {
+            snprintf(request->error, sizeof(request->error), "Web: cannot reset transfer output.");
+            break;
+        }
         CURL *handle = curl_easy_init();
         if (!handle) {
             snprintf(request->error, sizeof(request->error), "Web: cannot initialize page request.");
@@ -132,6 +140,7 @@ bool web_fetch_page(WebRequestContext *request, const char *url,
         transfer.used = 0;
         transfer.oversized = false;
         transfer.denied = false;
+        transfer.sink_failed = false;
         bool follow = false;
 #define OPTION(option, value) do { if (curl_easy_setopt(handle, option, value) != CURLE_OK) { \
     snprintf(request->error, sizeof(request->error), "Web: page HTTP configuration failed."); goto hop_done; } } while (0)
@@ -191,6 +200,8 @@ bool web_fetch_page(WebRequestContext *request, const char *url,
                     (unsigned long long)request->io->session_id, hop, (int)status, http, transfer.used, elapsed);
         if (transfer.oversized)
             snprintf(request->error, sizeof(request->error), "Web: page exceeded configured download limit.");
+        else if (transfer.sink_failed)
+            snprintf(request->error, sizeof(request->error), "Web: transfer output write failed.");
         else if (status != CURLE_OK) {
             if (transfer.denied)
                 snprintf(request->error, sizeof(request->error), "Web: page destination blocked (non-public network address).");
@@ -212,19 +223,61 @@ bool web_fetch_page(WebRequestContext *request, const char *url,
             snprintf(request->error, sizeof(request->error), "Web: page returned HTTP %ld.", http);
         else {
             char *type = NULL;
-            bool html = false;
             curl_easy_getinfo(handle, CURLINFO_CONTENT_TYPE, &type);
-            if (!content_type_allowed(type, &html))
-                snprintf(request->error, sizeof(request->error), "Web: unsupported page content type (HTML or plain text only).");
-            else if (!web_extract_page(transfer.data, transfer.used, html, text, capacity, truncated))
-                snprintf(request->error, sizeof(request->error), "Web: no usable page text.");
-            else success = true;
+            if (type) snprintf(result->content_type, sizeof(result->content_type), "%s", type);
+            result->bytes = transfer.used;
+            success = true;
         }
 hop_done:
         curl_easy_cleanup(handle);
         curl_slist_free_all(test_mapping);
         if (!follow) break;
     }
-    free(transfer.data);
+    return success;
+}
+
+typedef struct {
+    char *data;
+    size_t used;
+} WebPageBuffer;
+
+static bool reset_page(void *sink)
+{
+    WebPageBuffer *page = sink;
+    page->used = 0;
+    return true;
+}
+
+static bool write_page(void *sink, const char *data, size_t bytes)
+{
+    WebPageBuffer *page = sink;
+    memcpy(page->data + page->used, data, bytes);
+    page->used += bytes;
+    return true;
+}
+
+bool web_fetch_page(WebRequestContext *request, const char *url,
+                    char *text, size_t capacity, char *final_url, bool *truncated)
+{
+    const WebConfig *config = &request->plugin->config;
+    WebPageBuffer page = {.data = malloc(config->fetch_max_bytes)};
+    if (!page.data) {
+        snprintf(request->error, sizeof(request->error), "Web: out of memory.");
+        return false;
+    }
+    WebTransferResult result;
+    bool success = web_https_transfer(request, url, config->fetch_timeout_seconds,
+                                      config->fetch_max_bytes, reset_page, write_page, &page, &result);
+    if (success) {
+        bool html = false;
+        if (!content_type_allowed(result.content_type, &html)) {
+            snprintf(request->error, sizeof(request->error), "Web: unsupported page content type (HTML or plain text only).");
+            success = false;
+        } else if (!web_extract_page(page.data, page.used, html, text, capacity, truncated)) {
+            snprintf(request->error, sizeof(request->error), "Web: no usable page text.");
+            success = false;
+        } else memcpy(final_url, result.final_url, strlen(result.final_url) + 1);
+    }
+    free(page.data);
     return success;
 }

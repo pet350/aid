@@ -52,7 +52,7 @@ class MockAPI(BaseHTTPRequestHandler):
             assert parsed.path == "/search", parsed.path
             query = arguments.pop("q")[0]
             assert arguments == {"format": ["json"], "categories": ["general"], "safesearch": ["1"]}
-            assert self.headers["User-Agent"].startswith("AID-web/0.2.0")
+            assert self.headers["User-Agent"].startswith("AID-web/0.3.0")
             with LOCK:
                 REQUESTS.append(query)
             if query == "Rate":
@@ -104,7 +104,7 @@ class MockAPI(BaseHTTPRequestHandler):
             assert self.path.startswith("/v1beta/models/test:generateContent?key=")
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             declarations = [item for group in body["tools"] for item in group["functionDeclarations"]]
-            assert {item["name"] for item in declarations} == {"web", "business", "webopen"}
+            assert {item["name"] for item in declarations} == {"web", "business", "webopen", "webrequest"}
             assert next(item for item in declarations if item["name"] == "business")[
                 "parametersJsonSchema"]["required"] == ["business", "location"]
             if len(body["contents"]) == 1:
@@ -138,7 +138,7 @@ def run_direct(module_path, port):
     module.aid_plugin_get_descriptor.restype = C.POINTER(Descriptor)
     descriptor = module.aid_plugin_get_descriptor().contents
     assert descriptor.abi_version == 1 and descriptor.name == b"web"
-    assert descriptor.operation_count == 3
+    assert descriptor.operation_count == 5
     assert [descriptor.operations[index].flags for index in range(3)] == [13, 13, 13]
     old_env = os.environ.copy()
     try:

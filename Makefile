@@ -140,9 +140,9 @@ test-dns: plugin-dns
 # Web search is optional and uses existing libcurl/json-c dependencies.
 .PHONY: plugin-web install-web-plugin test-web
 WEB_SRC = plugins/web/web.c plugins/web/web_config.c plugins/web/web_http.c plugins/web/web_results.c \
-    plugins/web/web_fetch.c plugins/web/web_extract.c plugins/web/web_security.c
+    plugins/web/web_fetch.c plugins/web/web_extract.c plugins/web/web_security.c plugins/web/web_download.c
 WEB_HEADERS = plugins/web/web.h include/aid_plugin.h
-WEB_PKGS = libcurl json-c
+WEB_PKGS = libcurl json-c openssl
 plugin-web: plugins/web/web.so
 plugins/web/web.so: $(WEB_SRC) $(WEB_HEADERS)
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude $(shell pkg-config --cflags $(WEB_PKGS)) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(WEB_SRC) $(shell pkg-config --libs $(WEB_PKGS)) -pthread
@@ -151,7 +151,7 @@ install-web-plugin: plugin-web
 	install -Dm644 plugins/web/web.env.example $(DESTDIR)$(PREFIX)/share/aid/web.env.example
 test-web: plugin-web
 ifeq ($(WITH_PLUGINS),1)
-test-web: $(TARGET)
+test-web: $(TARGET) $(KEYGEN)
 endif
 test-web:
 	mkdir -p tests/build
@@ -159,7 +159,8 @@ test-web:
 	$(CC) $(PLUGIN_CFLAGS) -Iinclude -Iplugins/web $(shell pkg-config --cflags $(WEB_PKGS)) -o tests/build/web-security-test tests/test_web_security.c plugins/web/web_security.c plugins/web/web_extract.c plugins/web/web_results.c $(shell pkg-config --libs $(WEB_PKGS))
 	./tests/build/web-security-test
 	$(PYTHON) tests/test_web.py plugins/web/web.so $(WEATHER_DAEMON)
-	$(PYTHON) tests/test_web_pages.py plugins/web/web.so tests/build/web-page-test.so $(WEATHER_DAEMON)
+	$(CC) $(PLUGIN_CFLAGS) -D_POSIX_C_SOURCE=200809L -Isrc -fPIC -shared -o tests/build/web-test-crypto.so src/crypto.c -lcrypto
+	AID_WEB_TEST_CRYPTO=tests/build/web-test-crypto.so $(PYTHON) tests/test_web_pages.py plugins/web/web.so tests/build/web-page-test.so $(WEATHER_DAEMON)
 # LDAP administration is a separate module; standalone target works even
 # with WITH_LDAP=0 when OpenLDAP development libraries are installed.
 .PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin test-ldap-write

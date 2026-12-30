@@ -443,7 +443,9 @@ provider support and UNIX/serial tests still need target-system verification.
     source links, numbered session results, public business contact searches
     and Gemini tool dispatch. Dev2 adds opt-in public HTTPS page retrieval
     with numbered text sections, automatic webopen, address/redirect checks
-    and bounded transfers. A dedicated business directory provider is next.
+    and bounded transfers. Dev3 adds confirmed server file downloads to a
+    private directory, download quotas, SHA-256, optional AI proposals and
+    privileged transport policy. Dev4 client TCP transfer is planned.
 12. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 

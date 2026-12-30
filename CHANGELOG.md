@@ -1,3 +1,17 @@
+## 0.5.1-web-search-dev3 (confirmed server file downloads)
+
+- web.so 0.3.0: opt-in public HTTPS server downloads by selected result
+  or explicit URL, /web download preview and privileged /webdownload
+  pending/confirm/cancel/list/status. AI webrequest may only propose (opt-in).
+- Single-use approvals scoped to session and authorization epoch; default
+  local UNIX confirmation, encrypted UDP explicitly gated, never plain UDP.
+- Exclusive owner-only partial files, streaming SHA-256, bounded duration,
+  file size, storage quota/count and concurrency, no overwrite, no execution.
+- Shared Dev2 public HTTPS transfer engine and socket/redirect checks.
+- Binary and real TLS fixture coverage, approval/epoch/transport isolation,
+  failed download cleanup, quota/concurrency and Gemini proposal tests.
+- TCP client file transfer is reserved for Dev4; no ABI or client change.
+
 ## 0.5.1-web-search-dev2 (public webpage retrieval checkpoint)
 
 - web.so 0.2.0: optional /web open N [part], /webopen and automatic

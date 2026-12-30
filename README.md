@@ -1,4 +1,4 @@
-# AID 0.5.1-web-search-dev2 — live web search and public page retrieval
+# AID 0.5.1-web-search-dev3 — confirmed server file downloads
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -25,8 +25,10 @@ and business search with source links using an administrator-selected
 SearXNG instance. /web and /business work manually and as automatic AI
 tools; results are numbered and scoped to the current session. Dev2 adds
 opt-in public HTTPS page reading with /web open N [part] and the webopen
-AI tool, with verified TLS and bounded extraction. No verified business
-directory provider yet.
+AI tool, with verified TLS and bounded extraction. Dev3 adds opt-in, privileged, manually confirmed
+server file downloads with bounded disk streaming and SHA-256 receipts.
+AI may propose but cannot execute downloads. No client transfer or verified
+business directory provider yet.
 See its README for configuration, private service setup and limits.
 The optional [LDAP administration module](plugins/ldap/README.md) adds
 privileged directory search, record viewing, tree, RootDSE and schema discovery.

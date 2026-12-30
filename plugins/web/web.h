@@ -8,7 +8,7 @@
 #include <time.h>
 #include <sys/socket.h>
 
-#define WEB_VERSION "0.2.0"
+#define WEB_VERSION "0.3.0"
 #define WEB_QUERY_MAX 512
 #define WEB_ENDPOINT_MAX 1024
 #define WEB_TITLE_MAX 160
@@ -23,6 +23,11 @@
 #define WEB_FETCH_MAX_REDIRECTS 3
 #define WEB_FETCH_BODY_MAX (2u * 1024u * 1024u)
 #define WEB_FETCH_TEXT_MAX 65536u
+#define WEB_DOWNLOAD_DIR_MAX 512
+#define WEB_DOWNLOAD_NAME_MAX 160
+#define WEB_DOWNLOAD_ID_LEN 32
+#define WEB_DOWNLOAD_PENDING_TTL 120
+#define WEB_DOWNLOAD_RECORDS 32
 
 typedef enum { WEB_PROVIDER_NONE, WEB_PROVIDER_SEARXNG } WebProvider;
 typedef struct {
@@ -37,6 +42,16 @@ typedef struct {
     unsigned fetch_timeout_seconds;
     unsigned fetch_max_bytes;
     unsigned fetch_max_text;
+    bool download_enabled;
+    bool download_ai;
+    bool download_udp;
+    bool download_sha256;
+    unsigned download_max_bytes;
+    unsigned download_total_bytes;
+    unsigned download_max_files;
+    unsigned download_timeout;
+    unsigned download_max_active;
+    char download_directory[WEB_DOWNLOAD_DIR_MAX + 1];
 } WebConfig;
 
 typedef struct {
@@ -53,11 +68,37 @@ typedef struct {
 } WebResultSet;
 
 typedef struct {
+    uint64_t session_id;
+    uint64_t auth_generation;
+    time_t created;
+    char id[WEB_DOWNLOAD_ID_LEN + 1];
+    char url[WEB_PAGE_URL_MAX + 1];
+    char filename[WEB_DOWNLOAD_NAME_MAX + 1];
+} WebDownloadApproval;
+
+typedef struct {
+    uint64_t session_id;
+    uint64_t auth_generation;
+    char filename[WEB_DOWNLOAD_NAME_MAX + 1];
+    size_t bytes;
+    char sha256[65];
+} WebDownloadRecord;
+
+typedef struct {
+    int directory_fd;
+    unsigned active;
+    unsigned next_record;
+    WebDownloadApproval pending[WEB_CACHE_MAX];
+    WebDownloadRecord records[WEB_DOWNLOAD_RECORDS];
+} WebDownloadState;
+
+typedef struct {
     pthread_mutex_t mutex;
     unsigned active;
     unsigned window_requests;
     time_t window_started;
     WebResultSet sessions[WEB_CACHE_MAX];
+    WebDownloadState downloads;
 } WebState;
 
 typedef struct {
@@ -74,6 +115,26 @@ typedef struct {
     bool business;
 } WebRequestContext;
 
+bool web_reserve_request(WebRequestContext *request, bool download);
+void web_release_request(WebRequestContext *request, bool download);
+bool web_load_results(WebRequestContext *request);
+bool web_monotonic_seconds(time_t *output);
+int web_fail(WebRequestContext *request, const char *message);
+bool web_download_initialize(WebPluginContext *context);
+void web_download_shutdown(WebPluginContext *context);
+bool web_download_quota(WebRequestContext *request);
+int web_download_propose(WebRequestContext *request, const char *input, bool ai);
+int web_download_command(WebRequestContext *request, const char *input);
+typedef bool (*WebTransferReset)(void *sink);
+typedef bool (*WebTransferWrite)(void *sink, const char *data, size_t bytes);
+typedef struct {
+    char final_url[WEB_PAGE_URL_MAX + 1];
+    char content_type[128];
+    size_t bytes;
+} WebTransferResult;
+bool web_https_transfer(WebRequestContext *request, const char *url,
+                        unsigned timeout, size_t limit, WebTransferReset reset,
+                        WebTransferWrite write, void *sink, WebTransferResult *result);
 bool web_append(WebRequestContext *request, const char *format, ...);
 bool web_config_load(WebConfig *config);
 struct json_object *web_json_parse(const char *text, size_t length);
