@@ -22,8 +22,9 @@
 #include "logging.h"
 #include "plugin_manager.h"
 #include "ldap_auth.h"
+#include "file_transfer.h"
 
-const char *const AID_VERSION = "0.5.1-web-search-dev3";
+const char *const AID_VERSION = "0.5.1-web-search-dev4";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -157,6 +158,13 @@ int main(int argc, char **argv)
         curl_global_cleanup();
         return fail(&daemon_context, "LDAP worker startup failed");
     }
+    if (aid_file_transfer_start(&daemon_context) < 0) {
+        aid_ldap_worker_stop(&daemon_context);
+        aid_io_close(&daemon_context);
+        aid_plugins_shutdown(&daemon_context);
+        curl_global_cleanup();
+        return fail(&daemon_context, "file transfer startup failed");
+    }
     aid_session_manager_start(&daemon_context);
 
     while (daemon_context.runtime.running && !shutdown_requested) {
@@ -173,6 +181,7 @@ int main(int argc, char **argv)
     daemon_context.runtime.running = FALSE;
     aid_ldap_worker_stop(&daemon_context);
     aid_session_manager_stop(&daemon_context);
+    aid_file_transfer_stop(&daemon_context);
     aid_session_manager_wait(&daemon_context);
 
     AID_INFO(&daemon_context, "STOP",

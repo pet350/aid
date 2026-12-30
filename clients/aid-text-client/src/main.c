@@ -7,6 +7,7 @@
 #include "transport.h"
 #include "memory.h"
 #include "memory_file.h"
+#include "file_download.h"
 #include "../../../common/memory_protocol.h"
 
 #include <ctype.h>
@@ -49,6 +50,7 @@ static const char client_help[] =
     "  /colors mode <auto|always|never>\n"
     "                        Set color mode\n"
     "  /colors --help        Show color command usage\n"
+    "  /webdownload confirm ID client  Receive a confirmed file using TLS (requires --download-dir)\n"
     "  /quit, /exit           Exit the text client\n"
     "  Color values: named colors or #RRGGBB; /color is an alias for /colors.\n"
     "  Local changes apply to the current client session only.";
@@ -72,6 +74,8 @@ static void print_usage(const char *program_name)
     puts("      --memory          Enable extended conversation memory (encrypted UDP or UNIX)");
     puts("      --memory-summary  Enable opt-in automatic AI summaries (requires server support)");
     puts("      --memory-file PATH   Load/save an AES-256-GCM encrypted conversation");
+    puts("      --download-dir DIR  Existing private 0700 destination for TCP/TLS downloads");
+    puts("      --download-ca FILE Trust this CA for the AID TCP/TLS server (default: system trust)");
     puts("      --memory-dir DIR     Store UUID-named encrypted conversations in a private directory");
     puts("      --conversation UUID Restore an existing conversation in --memory-dir");
     puts("      --conversation-name NAME  Title for a new saved conversation");
@@ -108,7 +112,7 @@ static int parse_options(AppContext *app, int argc, char **argv)
         OPT_ENCRYPT = 1000, OPT_PLAIN, OPT_HELP, OPT_SOCKET, OPT_LEGACY_LDAP,
         OPT_PROMPT_COLOR, OPT_INPUT_COLOR, OPT_OUTPUT_COLOR, OPT_ERROR_COLOR,
         OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE, OPT_MEMORY_SUMMARY,
-        OPT_MEMORY_DIR, OPT_CONVERSATION, OPT_CONVERSATION_NAME, OPT_MEMORY_LIST, OPT_MEMORY_IMPORT
+        OPT_MEMORY_DIR, OPT_CONVERSATION, OPT_CONVERSATION_NAME, OPT_MEMORY_LIST, OPT_MEMORY_IMPORT, OPT_DOWNLOAD_DIR, OPT_DOWNLOAD_CA
     };
     static const struct option options[] = {
         {"host", required_argument, NULL, 'h'},
@@ -129,6 +133,8 @@ static int parse_options(AppContext *app, int argc, char **argv)
         {"memory", no_argument, NULL, OPT_MEMORY},
         {"no-memory", no_argument, NULL, OPT_NO_MEMORY},
         {"memory-file", required_argument, NULL, OPT_MEMORY_FILE},
+        {"download-dir", required_argument, NULL, OPT_DOWNLOAD_DIR},
+        {"download-ca", required_argument, NULL, OPT_DOWNLOAD_CA},
         {"memory-dir", required_argument, NULL, OPT_MEMORY_DIR},
         {"conversation", required_argument, NULL, OPT_CONVERSATION},
         {"conversation-name", required_argument, NULL, OPT_CONVERSATION_NAME},
@@ -172,6 +178,8 @@ static int parse_options(AppContext *app, int argc, char **argv)
         case OPT_MEMORY: app->memory.enabled = true; break;
         case OPT_MEMORY_SUMMARY: app->memory.enabled = true; app->memory.summary.automatic = true; break;
         case OPT_MEMORY_FILE: app->memory.enabled = true; app->memory.storage.file_path = optarg; break;
+        case OPT_DOWNLOAD_DIR: app->downloads.directory = optarg; break;
+        case OPT_DOWNLOAD_CA: app->downloads.ca_file = optarg; break;
         case OPT_MEMORY_DIR: app->memory.enabled = true; app->memory.storage.directory = optarg; break;
         case OPT_CONVERSATION: app->memory.storage.requested_uuid = optarg; break;
         case OPT_CONVERSATION_NAME: app->memory.storage.requested_title = optarg; break;
@@ -322,6 +330,8 @@ int main(int argc, char **argv)
             result = aid_enable(&app);
         } else if (aid_sensitive_command(command) && strcmp(command, "/auth cancel")) {
             aid_color_error(&app, "Use /enable to enter credentials without terminal echo; raw credential commands are not sent.");
+        } else if (aid_client_download_requested(command) && !aid_client_download_ready(&app)) {
+            // No server approval consumed if the client cannot accept a file.
         } else {
             // Reject oversized UDP input locally, before an exchange starts.
             size_t length = strlen(command);
@@ -333,7 +343,12 @@ int main(int argc, char **argv)
                 char *response = aid_client_memory_exchange(&app, command);
                 if (!response) result = -1;
                 else {
-                    aid_display_response(&app, response, *command == '/');
+                    if (aid_client_download_requested(command) && !strncmp(response, "AID-FILE1 ", 10))
+                        aid_client_download_receive(&app, response);
+                    else if (!strncmp(response, "AID-FILE1 ", 10))
+                        aid_color_error(&app, "Unexpected file offer ignored.");
+                    else aid_display_response(&app, response, *command == '/');
+                    OPENSSL_cleanse(response, strlen(response));
                     free(response);
                     if (!strcmp(command, "/help")) {
                         aid_display_response(&app, client_help, false);

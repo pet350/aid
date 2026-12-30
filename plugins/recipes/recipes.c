@@ -321,7 +321,7 @@ typedef enum {
 
 static int execute_recipe(void *plugin_state, AIDPluginIO *io, RecipesCommandMode mode)
 {
-    if (!io || io->struct_size < sizeof(*io) || !io->output || !io->output_capacity)
+    if (!io || io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !io->output || !io->output_capacity)
         return -1;
     io->output_length = 0;
     io->output[0] = '\0';

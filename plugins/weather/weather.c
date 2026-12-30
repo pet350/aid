@@ -186,7 +186,7 @@ invalid:
 static int weather_execute(void *plugin_state, AIDPluginIO *io)
 {
     WeatherContext context = { .settings = plugin_state, .io = io };
-    if (!io || io->struct_size < sizeof(*io) || !io->output ||
+    if (!io || io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !io->output ||
         !io->output_capacity || !io->input || !plugin_state)
         return -1;
     io->output[0] = '\0';

@@ -1,4 +1,4 @@
-# AID Text Client 0.1.9
+# AID Text Client 0.1.10
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -432,3 +432,13 @@ prompt markers from slash-command replies, not from ordinary AI chat.
 - Remove the unused GTK/GLib build dependencies; link OpenSSL only.
 - Add make test/install, source dependency tracking and VERSION-driven
   version string.
+
+## TCP/TLS file downloads (0.1.10)
+
+Use the opted-in Dev4 daemon, a verified server certificate and an existing
+private 0700 directory. Configure --download-dir DIR, optionally --download-ca
+FILE (otherwise system CA trust), and --timeout SEC. In privileged encrypted
+UDP, use /webdownload URL and then /webdownload confirm ID client. This
+receives a SHA-256-verified file on the same numeric TCP port without
+overwriting local files. Legacy AID1 requires an independently protected
+network. See ../../plugins/web/README.md for server setup and limits.

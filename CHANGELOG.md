@@ -1,3 +1,14 @@
+## 0.5.1-web-search-dev4 (temporary TCP/TLS client transfer)
+
+- Add daemon-owned bounded file transfer workers and per-listener temporary
+  TCP sockets; reuse the originating UDP numeric port.
+- Add manual-only optional ABI-1 file offer callback, with previous
+  authorization-tail compatibility retained.
+- Web 0.4.0 supports /webdownload confirm ID client; server storage stays intact.
+- Text client 0.1.10 verifies TLS identity, size and SHA-256 and publishes
+  privately without overwrite. Explicit legacy UDP opt-in required.
+- Defaults off; existing server-only downloads and UDP clients remain compatible.
+
 ## 0.5.1-web-search-dev3 (confirmed server file downloads)
 
 - web.so 0.3.0: opt-in public HTTPS server downloads by selected result

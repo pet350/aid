@@ -25,7 +25,7 @@ LDLIBS += -lldap -llber
 else ifneq ($(WITH_LDAP),0)
 $(error WITH_LDAP must be 0 or 1)
 endif
-SRC = common/conversation.c common/memory_protocol.c src/session_memory.c src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
+SRC = common/file_protocol.c src/file_transfer.c common/conversation.c common/memory_protocol.c src/session_memory.c src/main.c src/daemon_context.c src/logging.c src/config.c src/commands.c src/help.c src/environment.c src/crypto.c src/auto_chunk.c src/ai_retry.c src/openai.c src/gemini.c src/ai_provider.c src/io.c src/session_manager.c src/plugin_manager.c src/ai_tools.c src/gemini_tools.c src/openai_tools.c src/ldap_auth.c
 OBJ = $(SRC:.c=.o)
 DEP = $(OBJ:.o=.d) src/keygen.d src/crypt_tool.d
 BUILD_CONFIG = .aid-build-config
@@ -160,7 +160,12 @@ test-web:
 	./tests/build/web-security-test
 	$(PYTHON) tests/test_web.py plugins/web/web.so $(WEATHER_DAEMON)
 	$(CC) $(PLUGIN_CFLAGS) -D_POSIX_C_SOURCE=200809L -Isrc -fPIC -shared -o tests/build/web-test-crypto.so src/crypto.c -lcrypto
-	AID_WEB_TEST_CRYPTO=tests/build/web-test-crypto.so $(PYTHON) tests/test_web_pages.py plugins/web/web.so tests/build/web-page-test.so $(WEATHER_DAEMON)
+ifeq ($(WITH_PLUGINS),1)
+	$(MAKE) -C clients/aid-text-client
+	AID_WEB_TEXT_CLIENT=clients/aid-text-client/aid-text-client AID_WEB_TEST_CRYPTO=tests/build/web-test-crypto.so $(PYTHON) tests/test_web_pages.py plugins/web/web.so tests/build/web-page-test.so $(WEATHER_DAEMON)
+else
+	AID_WEB_TEST_CRYPTO=tests/build/web-test-crypto.so $(PYTHON) tests/test_web_pages.py plugins/web/web.so tests/build/web-page-test.so
+endif
 # LDAP administration is a separate module; standalone target works even
 # with WITH_LDAP=0 when OpenLDAP development libraries are installed.
 .PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin test-ldap-write

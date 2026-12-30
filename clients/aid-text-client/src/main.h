@@ -92,12 +92,18 @@ typedef struct {
     ClientMemoryStorage storage;
 } ClientMemory;
 
+typedef struct {
+    const char *directory;
+    const char *ca_file;
+} ClientDownloads;
+
 typedef struct AppContext {
     ClientConnection connection;
     ClientColors colors;
     ClientSession session;
     ClientLineEditor editor;
     ClientMemory memory;
+    ClientDownloads downloads;
 } AppContext;
 
 extern volatile sig_atomic_t aid_stop_requested;

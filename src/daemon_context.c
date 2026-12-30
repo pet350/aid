@@ -13,6 +13,7 @@
 #include "daemon_context.h"
 #include "plugin_manager.h"
 #include "ldap_auth.h"
+#include "file_transfer.h"
 
 #ifndef AID_PLUGIN_DIR
 #define AID_PLUGIN_DIR "/usr/local/lib/aid/plugins"
@@ -22,6 +23,10 @@ void daemon_context_init(DaemonContext *daemon_context)
 {
     memset(daemon_context, 0, sizeof(*daemon_context));
 
+    pthread_mutex_init(&daemon_context->transfers.mutex, NULL);
+    atomic_init(&daemon_context->transfers.running, false);
+    for (size_t index = 0; index < AID_MAX_LISTENERS; ++index)
+        daemon_context->transfers.listeners[index].socket_fd = -1;
     pthread_mutex_init(&daemon_context->sessions.mutex, NULL);
     pthread_mutex_init(&daemon_context->plugins.mutex, NULL);
     daemon_context->plugins.directory = strdup(AID_PLUGIN_DIR);
@@ -115,6 +120,7 @@ void daemon_context_free(DaemonContext *daemon_context)
 
     daemon_context->runtime.running = FALSE;
     aid_ldap_worker_stop(daemon_context);
+    aid_file_transfer_stop(daemon_context);
 
     for (size_t session_index = 0; session_index < AID_MAX_SESSIONS; session_index++) {
         AidSession *session = &daemon_context->sessions.entries[session_index];
@@ -191,6 +197,7 @@ void daemon_context_free(DaemonContext *daemon_context)
     pthread_mutex_destroy(&daemon_context->memory.mutex);
     pthread_mutex_destroy(&daemon_context->listeners.mutex);
     pthread_mutex_destroy(&daemon_context->sessions.mutex);
+    pthread_mutex_destroy(&daemon_context->transfers.mutex);
 }
 
 void daemon_context_error(DaemonContext *daemon_context, const char *format, ...)

@@ -13,7 +13,7 @@ static const char usage[] =
     "       /webopen N [part] (same as /web open)\n"
     "       /web download N|HTTPS_URL (preview only, AID#)\n"
     "       /web download status | --help; /web downloads\n"
-    "       /webdownload pending | confirm ID | cancel | list | status\n"
+    "       /webdownload pending | confirm ID [client] | cancel | list | status\n"
     "Confirm server downloads on local UNIX or explicitly permitted encrypted UDP.\n"
     "       /business <public business or category> | <city, region>\n"
     "Example: /business funeral homes | Rosendale, NY\n"

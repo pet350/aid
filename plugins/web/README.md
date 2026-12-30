@@ -1,6 +1,6 @@
-# Web search plugin 0.3.0
+# Web search plugin 0.4.0
 
-AID 0.5.1-web-search-dev3 extends the optional `web.so` native ABI 1 module.
+AID 0.5.1-web-search-dev4 extends the optional `web.so` native ABI 1 module.
 It uses an administrator-configured SearXNG instance to retrieve current
 public web search snippets and source URLs. Both manual commands and
 automatic AI tool calls use the current AID session worker. It adds no
@@ -297,7 +297,7 @@ when possible; a crash or filesystem error may leave it behind. Administrators
 must clean up saved files and orphan partials on the server. Receipts are
 limited to 32 recent downloads in RAM, scoped to session and authorization
 epoch; they are not a persistent catalog. Files survive service restart.
-No TCP listener or client file-transfer protocol exists yet.
+Optional TCP/TLS client delivery is described below; the server copy remains.
 
 ## Resource and trust boundaries
 
@@ -355,11 +355,62 @@ loopback exception that is not compiled into the production plugin.
 Live site behavior depends on remote servers; fixture tests do not prove
 that any particular website permits or supports extraction.
 
-Future releases: Dev4 client transfer over verified TLS/TCP on the same
-numeric port as the UDP listener, with an ephemeral listener, short-lived
-single-use transfer credentials, bounded concurrent transfers, authenticated
-control channel and integrity checks. Requires the client's TCP port to
-be reachable through firewalls/NAT; this is a design direction, not a
-feature implemented here. A dedicated business directory provider with structured
+Future releases: a dedicated business directory provider with structured
 public contact fields, optional additional search backends, caching policy
 per provider and further transport/authentication hardening.
+
+## Client delivery (Dev4)
+
+On an independently protected trusted network (for example a VPN), in the
+daemon's private service EnvironmentFile add:
+
+    AID_FILE_TRANSFER_ENABLED=1
+    AID_FILE_TRANSFER_ALLOW_LEGACY_UDP=1
+    AID_FILE_TRANSFER_CERT=/etc/aid/transfer-cert.pem
+    AID_FILE_TRANSFER_KEY=/etc/aid/transfer-key.pem
+
+Provide a TLS certificate chain whose SAN matches the hostname or IP used by
+the text client, and protect the private key (0600). The client must trust
+the issuer or the explicitly configured CA, never disable verification.
+The server uses TLS 1.2 or newer. This does NOT upgrade the legacy AID1
+UDP control channel: it lacks integrity and replay protection, so do not
+expose this feature to the public internet without independent protection.
+All Dev3 web download and encrypted UDP opt-ins still apply. If disabled,
+no file transfer workers or TCP listeners are started.
+
+On the client, make a private local directory (no symlink components):
+
+    install -d -m 0700 "$HOME/aid-downloads"
+    aid-text-client --host jakku.gigaware.lan --port 5556 --encrypt \
+        --allow-legacy-ldap --download-dir "$HOME/aid-downloads" \
+        --download-ca /path/to/trusted-ca.pem --timeout 360
+
+Use your existing transport key configuration. Omit --download-ca only if the
+server certificate already chains to trusted system roots.
+
+    /enable
+    /webdownload https://example.org/file.pdf
+    /webdownload confirm ID client
+
+The existing confirmation without "client" still saves on the server only.
+The server first downloads and verifies the public HTTPS file, then offers
+it using an expiring 256-bit random one-use token, bound to the UDP session,
+authorization generation, client source IPv4 address and listener.
+The client connects back to the same server IP and same numeric port
+using TCP (not UDP), verifies the TLS certificate and hostname, presents the
+token, checks the TLS metadata against the offer, streams to a 0600 partial
+file, checks SHA-256 and publishes without overwriting an existing file.
+Only the explicit manual confirm command triggers the native client receiver.
+No AI tool can initiate a client delivery.
+
+The TCP socket binds only when an offer is made and closes when its last
+pending offer or active connection finishes. UDP remains open. Firewall/NAT
+rules must permit TCP as well as UDP on the same port, restricted to the
+independently protected network. Four bounded transfer workers support
+concurrent connections; up to eight pending offers, one per session, expire
+after 60 seconds. TLS handshake/token deadline is five seconds; the
+transfer/acknowledgement deadline is 120 seconds on the server, with the
+client's --timeout applying separately. Only IPv4 UDP is supported here,
+matching the daemon's UDP listeners. No automatic resume or retransmission.
+Failures leave the server copy intact; a fresh download/approval can be used
+for another attempt. Server quotas and manual cleanup still apply.

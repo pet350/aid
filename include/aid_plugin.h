@@ -62,6 +62,12 @@ typedef struct {
 } AIDPluginHost;
 typedef int (*AIDPluginHostInitialize)(void **plugin_state, const AIDPluginHost *host);
 
+/* Optional manual-only file offer. Host duplicates the borrowed read-only fd
+ * before returning. Return 0 and a one-time offer string, or nonzero on failure.
+ * Neither the callback nor its context may be retained after execute returns. */
+typedef int (*AIDPluginFileOffer)(void *context, int file_fd, const char *filename,
+                                  uint64_t size, const char *sha256, char *output, size_t capacity);
+
 typedef struct {
     uint32_t struct_size;
     uint64_t session_id;
@@ -75,9 +81,12 @@ typedef struct {
     /* Optional ABI-1 tail (check struct_size before accessing). A new
      * privileged epoch invalidates approvals from a previous /enable. */
     uint64_t auth_generation;
+    AIDPluginFileOffer offer_file;
+    void *file_context;
 } AIDPluginIO;
 
 #define AID_PLUGIN_IO_V1_SIZE offsetof(AIDPluginIO, auth_generation)
+#define AID_PLUGIN_IO_AUTH_SIZE offsetof(AIDPluginIO, offer_file)
 
 /* Return 0 on success, nonzero on failure. Write a short error to output if
  * possible. Callbacks can run concurrently; protect any shared plugin state.

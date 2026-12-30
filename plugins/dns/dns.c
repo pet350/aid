@@ -220,7 +220,7 @@ static bool normalize_name(DnsContext *context)
 static int execute_dns(void *plugin_state, AIDPluginIO *io)
 {
     (void)plugin_state;
-    if (!io || io->struct_size < sizeof(*io) || !io->output || !io->output_capacity)
+    if (!io || io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !io->output || !io->output_capacity)
         return -1;
     io->output_length = 0;
     io->output[0] = '\0';

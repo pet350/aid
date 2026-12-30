@@ -1,5 +1,6 @@
 /* Part of AID. Native plugin registry and bounded command dispatch. */
 #include "plugin_manager.h"
+#include "file_transfer.h"
 #include "logging.h"
 
 #include <ctype.h>
@@ -475,11 +476,13 @@ static char *execute_reserved(DaemonContext *dc, AidPlugin *plugin,
                               const AIDPluginOperation *operation,
                               uint64_t session_id, gboolean privileged,
                               guint64 auth_generation, const char *input, size_t input_length,
-                              gboolean *success)
+                              gboolean *success, AidSession *manual_session)
 {
     /* No registry, session or listener mutex held while foreign code runs. */
     char *output = calloc(1, AID_PLUGIN_MAX_OUTPUT + 1);
     if (output) {
+        AidFileOfferContext offer_context = {dc, manual_session, auth_generation};
+        bool file_available = privileged && aid_file_transfer_available(&offer_context);
         AIDPluginIO io = {
             .struct_size = sizeof(AIDPluginIO),
             .session_id = session_id,
@@ -489,7 +492,9 @@ static char *execute_reserved(DaemonContext *dc, AidPlugin *plugin,
             .input_length = input_length,
             .output = output,
             .output_capacity = AID_PLUGIN_MAX_OUTPUT + 1,
-            .auth_generation = auth_generation
+            .auth_generation = auth_generation,
+            .offer_file = file_available ? aid_file_transfer_offer : NULL,
+            .file_context = file_available ? &offer_context : NULL
         };
         AID_DEBUG(dc, "PLUGIN", "session=%llu executing %s/%s",
                   (unsigned long long)session_id, plugin->descriptor->name, operation->name);
@@ -628,7 +633,7 @@ char *aid_plugins_execute(DaemonContext *dc, AidSession *session,
         return strdup("% Plugin requires a local UNIX socket or explicitly permitted encrypted UDP.");
     }
     return execute_reserved(dc, plugin, operation, session_id, privileged,
-                            auth_generation, input, input_length, success);
+                            auth_generation, input, input_length, success, session);
 }
 
 
@@ -729,7 +734,7 @@ char *aid_plugins_execute_ai(DaemonContext *dc, AidSession *session,
     AID_INFO(dc, "TOOL", "session=%llu invoking %s/%s",
              (unsigned long long)session_id, plugin->descriptor->name, operation->name);
     char *output = execute_reserved(dc, plugin, operation, session_id, restricted,
-                                    auth_generation, json_input, strlen(json_input), success);
+                                    auth_generation, json_input, strlen(json_input), success, NULL);
     /* A /disable, re-authentication or plugin disable while a read ran must
      * not deliver newly obtained data to the model. */
     if (restricted && !aid_plugins_ai_read_allowed(dc, session, operation,

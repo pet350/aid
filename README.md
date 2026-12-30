@@ -1,4 +1,4 @@
-# AID 0.5.1-web-search-dev3 — confirmed server file downloads
+# AID 0.5.1-web-search-dev4 — temporary TCP/TLS client downloads
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -27,8 +27,9 @@ tools; results are numbered and scoped to the current session. Dev2 adds
 opt-in public HTTPS page reading with /web open N [part] and the webopen
 AI tool, with verified TLS and bounded extraction. Dev3 adds opt-in, privileged, manually confirmed
 server file downloads with bounded disk streaming and SHA-256 receipts.
-AI may propose but cannot execute downloads. No client transfer or verified
-business directory provider yet.
+AI may propose but cannot execute downloads. Dev4 adds opt-in, manually
+confirmed TCP/TLS delivery to text client 0.1.10 on the same numeric port
+as encrypted UDP. A verified business directory provider remains planned.
 See its README for configuration, private service setup and limits.
 The optional [LDAP administration module](plugins/ldap/README.md) adds
 privileged directory search, record viewing, tree, RootDSE and schema discovery.

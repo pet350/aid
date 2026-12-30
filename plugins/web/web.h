@@ -8,7 +8,7 @@
 #include <time.h>
 #include <sys/socket.h>
 
-#define WEB_VERSION "0.3.0"
+#define WEB_VERSION "0.4.0"
 #define WEB_QUERY_MAX 512
 #define WEB_ENDPOINT_MAX 1024
 #define WEB_TITLE_MAX 160

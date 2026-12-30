@@ -374,7 +374,7 @@ static int finish_pending(LdapPluginContext *context, LdapRequestContext *reques
 int ldap_plugin_write(void *plugin_state, AIDPluginIO *io)
 {
     LdapPluginContext *context = plugin_state;
-    if (!context || !io || io->struct_size < sizeof(*io) || !io->privileged ||
+    if (!context || !io || io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !io->privileged ||
         !io->session_id || !io->auth_generation || !io->command ||
         strcmp(io->command, "/ldap_write") || !io->input ||
         !io->output || io->output_capacity < 128 ||

@@ -144,7 +144,7 @@ static bool parse_structured(MapsContext *context, const char *input)
 
 static int maps_execute(void *plugin_state, AIDPluginIO *io)
 {
-    if (!plugin_state || !io || io->struct_size < sizeof(*io) || !io->input ||
+    if (!plugin_state || !io || io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !io->input ||
         !io->output || !io->output_capacity)
         return -1;
     io->output_length = 0;

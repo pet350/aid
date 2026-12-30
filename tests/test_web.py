@@ -52,7 +52,7 @@ class MockAPI(BaseHTTPRequestHandler):
             assert parsed.path == "/search", parsed.path
             query = arguments.pop("q")[0]
             assert arguments == {"format": ["json"], "categories": ["general"], "safesearch": ["1"]}
-            assert self.headers["User-Agent"].startswith("AID-web/0.3.0")
+            assert self.headers["User-Agent"].startswith("AID-web/0.4.0")
             with LOCK:
                 REQUESTS.append(query)
             if query == "Rate":

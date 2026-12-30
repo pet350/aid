@@ -19,6 +19,8 @@
 #include "aid_types.h"
 #include "../common/conversation.h"
 #include "../include/aid_plugin.h"
+#include "../common/file_protocol.h"
+#include <netinet/in.h>
 
 #define AID_MAX_PLUGINS 32
 #define AID_LDAP_USERNAME_MAX 256
@@ -349,6 +351,34 @@ typedef struct {
     gint active_ai_workers;
 } AidFlowControl;
 
+#define AID_FILE_TRANSFER_WORKERS 4
+#define AID_FILE_TRANSFER_OFFERS 8
+
+typedef struct {
+    bool pending;
+    int file_fd;
+    int listener_index;
+    uint64_t session_id, auth_generation, expires_ms;
+    struct in_addr peer_address;
+    AidFileMetadata metadata;
+} AidFileOffer;
+
+typedef struct {
+    int socket_fd;
+    unsigned active_connections;
+    struct sockaddr_in address;
+} AidFileListener;
+
+typedef struct {
+    pthread_mutex_t mutex;
+    atomic_bool running;
+    unsigned worker_count;
+    pthread_t workers[AID_FILE_TRANSFER_WORKERS];
+    SSL_CTX *tls_context;
+    AidFileListener listeners[AID_MAX_LISTENERS];
+    AidFileOffer offers[AID_FILE_TRANSFER_OFFERS];
+} AidFileTransferContext;
+
 struct DaemonContext {
     AidRuntime runtime;
     AidMemoryConfig memory;
@@ -367,6 +397,7 @@ struct DaemonContext {
     AidSessionRegistry sessions;
     AidListenerRegistry listeners;
     AidFlowControl flow_control;
+    AidFileTransferContext transfers;
 };
 
 

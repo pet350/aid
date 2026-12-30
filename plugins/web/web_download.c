@@ -16,7 +16,7 @@
 
 static bool valid_epoch(const AIDPluginIO *io)
 {
-    return io->struct_size >= sizeof(AIDPluginIO) && io->privileged && io->auth_generation;
+    return io->struct_size >= AID_PLUGIN_IO_AUTH_SIZE && io->privileged && io->auth_generation;
 }
 
 static void hex_string(const unsigned char *bytes, size_t count, char *output)
@@ -200,6 +200,7 @@ static bool show_preview(WebRequestContext *request, const WebDownloadApproval *
                                "URL: %s\nServer destination: %s/%s\n"
                                "Limit: %u bytes; timeout: %u seconds\n"
                                "Confirm: /webdownload confirm %s\n"
+                               "For client transfer, append client to the confirm command (when enabled).\n"
                                "Cancel: /webdownload cancel\nApproval expires after %u seconds.",
                       approval->url, config->download_directory, approval->filename,
                       config->download_max_bytes, config->download_timeout, approval->id,
@@ -211,7 +212,7 @@ int web_download_propose(WebRequestContext *request, const char *input, bool ai)
     const WebConfig *config = &request->plugin->config;
     if (!config->download_enabled) return web_fail(request, "Web: downloads disabled.");
     if (ai && !config->download_ai) return web_fail(request, "Web: AI download proposals disabled.");
-    if (request->io->struct_size < sizeof(AIDPluginIO) || !request->io->auth_generation ||
+    if (request->io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !request->io->auth_generation ||
         (!ai && !valid_epoch(request->io)))
         return web_fail(request, "Web: enter privileged mode before proposing a download.");
     WebDownloadApproval proposal = {.session_id = request->io->session_id,
@@ -282,7 +283,7 @@ static bool write_file(void *sink, const char *data, size_t bytes)
     return true;
 }
 
-static int perform_download(WebRequestContext *request, const WebDownloadApproval *approval)
+static int perform_download(WebRequestContext *request, const WebDownloadApproval *approval, bool send_to_client)
 {
     const WebConfig *config = &request->plugin->config;
     WebState *state = &request->plugin->state;
@@ -302,7 +303,7 @@ static int perform_download(WebRequestContext *request, const WebDownloadApprova
         snprintf(request->error, sizeof(request->error), "Web: cannot create exclusive partial file.");
         goto done;
     }
-    if (config->download_sha256 && !(file.digest = EVP_MD_CTX_new())) {
+    if ((config->download_sha256 || send_to_client) && !(file.digest = EVP_MD_CTX_new())) {
         snprintf(request->error, sizeof(request->error), "Web: cannot initialize SHA-256.");
         goto done;
     }
@@ -352,6 +353,21 @@ done:
             published ? "saved" : "failed", published ? result.bytes : file.received,
             cleanup_warning ? "yes" : "no");
     if (!published) return web_fail(request, request->error[0] ? request->error : "Web: download failed.");
+    if (send_to_client) {
+        int descriptor = openat(directory, approval->filename, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        int offered = -1;
+        if (descriptor >= 0) {
+            offered = request->io->offer_file(request->io->file_context, descriptor, approval->filename,
+                                              result.bytes, checksum, request->io->output,
+                                              request->io->output_capacity);
+            close(descriptor);
+        }
+        if (offered == 0) {
+            request->io->output_length = strlen(request->io->output);
+            return 0;
+        }
+        return web_fail(request, "Web: saved on server, but TCP/TLS offer failed; see /webdownload list.");
+    }
     return web_append(request, "Download saved on server: %s/%s\nBytes: %zu\nSHA-256: %s\n"
                                "Untrusted file; inspect before using.%s",
                       config->download_directory, approval->filename, result.bytes,
@@ -364,18 +380,20 @@ int web_download_command(WebRequestContext *request, const char *input)
     const WebConfig *config = &request->plugin->config;
     if (!valid_epoch(request->io)) return web_fail(request, "Web: privileged authorization required.");
     if (!*input || !strcmp(input, "--help") || !strcmp(input, "help"))
-        return web_append(request, "Usage: /webdownload N|HTTPS_URL | pending | confirm ID | cancel | list | status\n"
-                                   "Server-side only; exact preview and manual confirmation required.") ? 0 : -1;
+        return web_append(request, "Usage: /webdownload N|HTTPS_URL | pending | confirm ID [client] | cancel | list | status\n"
+                                   "Exact preview and manual confirmation required; client needs enabled TCP/TLS transfer.") ? 0 : -1;
+    bool client_available = request->io->struct_size >= sizeof(AIDPluginIO) && request->io->offer_file;
     if (!strcmp(input, "status"))
         return web_append(request, "Server downloads: %s\nDirectory: %s\nPer file: %u bytes; total: %u bytes; files: %u\n"
                                    "Timeout: %u seconds; concurrent: %u; SHA-256: %s\n"
-                                   "AI proposals: %s; encrypted UDP opt-in: %s",
+                                   "AI proposals: %s; encrypted UDP opt-in: %s\nClient TCP/TLS: %s",
                           config->download_enabled ? "enabled" : "disabled", config->download_directory,
                           config->download_max_bytes, config->download_total_bytes, config->download_max_files,
                           config->download_timeout, config->download_max_active,
                           config->download_sha256 ? "enabled" : "disabled",
                           config->download_ai ? "enabled" : "disabled",
-                          config->download_udp ? "enabled" : "disabled") ? 0 : -1;
+                          config->download_udp ? "enabled" : "disabled",
+                          client_available ? "available" : "unavailable for this session") ? 0 : -1;
     if (!config->download_enabled) return web_fail(request, "Web: downloads disabled.");
     time_t now;
     if (!web_monotonic_seconds(&now)) return web_fail(request, "Web: monotonic clock unavailable.");
@@ -401,9 +419,13 @@ int web_download_command(WebRequestContext *request, const char *input)
     if (!pending && !cancel && !confirm)
         return web_download_propose(request, input, false);
 
+    bool send_to_client = confirm && strlen(input + 8) == WEB_DOWNLOAD_ID_LEN + 7 &&
+                          !strcmp(input + 8 + WEB_DOWNLOAD_ID_LEN, " client");
+    if (send_to_client && !client_available)
+        return web_fail(request, "Web: client transfer unavailable; enable TCP/TLS on encrypted UDP or confirm for server storage.");
     pthread_mutex_lock(&state->mutex);
     WebDownloadApproval *entry = find_pending(&state->downloads, request->io, now);
-    if (!entry || (confirm && strcmp(input + 8, entry->id))) {
+    if (!entry || (confirm && (send_to_client ? strncmp(input + 8, entry->id, WEB_DOWNLOAD_ID_LEN) : strcmp(input + 8, entry->id)))) {
         pthread_mutex_unlock(&state->mutex);
         return web_fail(request, "Web: no matching unexpired approval for this session.");
     }
@@ -416,5 +438,5 @@ int web_download_command(WebRequestContext *request, const char *input)
     memset(entry, 0, sizeof(*entry)); /* consume before releasing mutex */
     pthread_mutex_unlock(&state->mutex);
     if (cancel) return web_append(request, "Download cancelled.") ? 0 : -1;
-    return perform_download(request, &approval);
+    return perform_download(request, &approval, send_to_client);
 }

@@ -445,7 +445,7 @@ provider support and UNIX/serial tests still need target-system verification.
     with numbered text sections, automatic webopen, address/redirect checks
     and bounded transfers. Dev3 adds confirmed server file downloads to a
     private directory, download quotas, SHA-256, optional AI proposals and
-    privileged transport policy. Dev4 client TCP transfer is planned.
+    privileged transport policy. Dev4 adds optional client TCP/TLS transfer through the daemon-owned manager.
 12. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 
@@ -456,3 +456,14 @@ planned for the initial plugin expansion.
 Live unloading and full rolling history redesign remain outside this checkpoint.
 
 LDAP admin dev2: see [confirmed record administration](plugins/ldap/README.md#confirmed-record-administration-04x) for the default-off local write operation and test instructions.
+
+### Optional ABI-1 file transfer tail (web-search-dev4)
+
+AIDPluginIO now has a manual-only, borrowed offer_file callback and
+file_context, available only for privileged encrypted UDP with explicit
+TCP/TLS configuration. Check struct_size >= sizeof(AIDPluginIO) before
+accessing the new tail. For the previous authorization-generation tail,
+check AID_PLUGIN_IO_AUTH_SIZE rather than sizeof(AIDPluginIO); older binaries
+and hosts continue to support the existing ABI. The callback duplicates a
+read-only descriptor and returns a one-time offer, never executes a file.
+Do not expose it to AI or retain its pointers. See plugins/web/README.md.

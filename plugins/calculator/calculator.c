@@ -149,7 +149,7 @@ static int write_output(CalculatorContext *context, bool success, const char *me
 
 static int run_calculation(AIDPluginIO *io, bool conversion)
 {
-    if (!io || io->struct_size < sizeof(*io) || !io->output || !io->output_capacity)
+    if (!io || io->struct_size < AID_PLUGIN_IO_AUTH_SIZE || !io->output || !io->output_capacity)
         return -1;
     io->output_length = 0;
     io->output[0] = '\0';

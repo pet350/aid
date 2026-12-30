@@ -8,6 +8,8 @@ import hashlib
 import re
 import json
 import os
+import pty
+import select
 from pathlib import Path
 import shutil
 import socket
@@ -452,7 +454,94 @@ def run_downloads(production, test_module, settings, directory):
         curl.curl_global_cleanup()
 
 
-def run_daemon(path, module, settings, search_port):
+def require_tcp_closed(port):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(.2)
+            if probe.connect_ex(("127.0.0.1", port)) != 0:
+                return
+        time.sleep(.05)
+    raise AssertionError("TCP listener remained open")
+
+
+def receive_tls_offer(port, context, offer, token=None, acknowledge=True):
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+        with context.wrap_socket(raw, server_hostname="127.0.0.1") as connection:
+            connection.sendall(((token or offer.split()[1]) + "\n").encode())
+            with connection.makefile("rb") as reader:
+                header = reader.readline().rstrip(b"\n")
+                if not acknowledge:
+                    assert not header, header
+                    return
+                assert header == offer.encode(), header
+                size = int(offer.split()[2])
+                payload = reader.read(size)
+                assert payload == BINARY
+                assert hashlib.sha256(payload).hexdigest() == offer.split()[3]
+                connection.sendall(b"OK\n")
+
+
+def run_native_transfer(client_path, port, cert, destination, collision=False):
+    # Real client terminal interaction: never bypass the password prompt.
+    destination.mkdir(mode=0o700)
+    master, slave = pty.openpty()
+    process = subprocess.Popen([str(client_path), "--host", "127.0.0.1",
+                                "--port", str(port), "--key", "web-test-transport-key",
+                                "--allow-legacy-ldap", "--encrypt", "--no-color",
+                                "--download-dir", str(destination), "--download-ca", cert,
+                                "--timeout", "10"], stdin=slave, stdout=slave, stderr=slave)
+    pending = bytearray()
+    transcript = bytearray()
+    def expect(pattern):
+        deadline = time.monotonic() + 12
+        while True:
+            match = re.search(pattern, pending)
+            if match:
+                groups = match.groups()
+                del pending[:match.end()]
+                return groups
+            wait = deadline - time.monotonic()
+            assert wait > 0 and select.select([master], [], [], wait)[0], (pattern, transcript[-2000:])
+            chunk = os.read(master, 65536)
+            assert chunk
+            pending.extend(chunk)
+            transcript.extend(chunk)
+    try:
+        expect(rb"AID> ")
+        os.write(master, b"/enable\r")
+        expect(rb"Password: ")
+        os.write(master, b"test-password\r")
+        expect(rb"Privileged mode enabled\.")
+        expect(rb"AID# ")
+        os.write(master, b"/webdownload https://fixture.example/files/sample.bin\r")
+        (approval,) = expect(rb"Confirm: /webdownload confirm ([0-9a-f]{32})")
+        expect(rb"AID# ")
+        target = destination / (approval.decode() + "-sample.bin")
+        if collision:
+            target.write_bytes(b"Do not overwrite")
+        os.write(master, b"/webdownload confirm " + approval + b" client\r")
+        if collision:
+            expect(rb"existing file is never overwritten")
+            assert target.read_bytes() == b"Do not overwrite"
+        else:
+            expect(rb"Download saved locally:")
+            expect(rb"SHA-256: " + hashlib.sha256(BINARY).hexdigest().encode())
+            assert target.read_bytes() == BINARY
+        expect(rb"AID# ")
+        assert len(list(destination.iterdir())) == 1
+        assert b"AID-FILE1 " not in transcript
+        os.write(master, b"/quit\r")
+        assert process.wait(timeout=5) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+        os.close(slave)
+
+
+def run_daemon(path, module, settings, search_port, cert, key):
     with tempfile.TemporaryDirectory(prefix="aid-web-page-daemon-") as directory:
         root = Path(directory)
         plugins = root / "plugins"
@@ -508,7 +597,9 @@ encryption=true
         env.update(dict(settings, AID_WEB_DOWNLOAD_ENABLED="1",
                         AID_WEB_DOWNLOAD_DIR=str(downloads), AID_WEB_DOWNLOAD_MAX_BYTES="65536",
                         AID_WEB_DOWNLOAD_TIMEOUT="2", AID_WEB_ALLOW_AI_DOWNLOAD="1",
-                        AID_WEB_DOWNLOAD_ALLOW_ENCRYPTED_UDP="1"))
+                        AID_WEB_DOWNLOAD_ALLOW_ENCRYPTED_UDP="1",
+                        AID_FILE_TRANSFER_ENABLED="1", AID_FILE_TRANSFER_ALLOW_LEGACY_UDP="1",
+                        AID_FILE_TRANSFER_CERT=str(cert), AID_FILE_TRANSFER_KEY=str(key)))
         with open(root / "daemon.log", "w+") as log:
             daemon = subprocess.Popen([str(Path(path).resolve()), "-c", str(cfg)], stdout=log, stderr=log, env=env)
             try:
@@ -516,6 +607,7 @@ encryption=true
                 while "session manager ready" not in (root / "daemon.log").read_text():
                     assert daemon.poll() is None and time.monotonic() < deadline
                     time.sleep(.05)
+                require_tcp_closed(encrypted_port)
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
                     client.settimeout(10)
                     client.connect(("127.0.0.1", udp_port))
@@ -568,6 +660,65 @@ encryption=true
                     assert hashlib.sha256(BINARY).hexdigest() in receipt
                     assert (downloads / (token + "-sample.bin")).read_bytes() == BINARY
                     assert len(AI) == 5 and not ERRORS, ERRORS
+                    # Same port, token challenge, independent simultaneous sessions,
+                    # and no listening socket after both transfers complete.
+                    require_tcp_closed(encrypted_port)
+                    tls_context = ssl.create_default_context(cafile=str(cert))
+                    def create_offer(exchange):
+                        preview = exchange("/webdownload " + ROUTES["download-file"], "Confirm:")
+                        approval = re.search(r"confirm ([0-9a-f]{32})", preview).group(1)
+                        offer = exchange("/webdownload confirm " + approval + " client", "AID-FILE1 ")
+                        assert offer.split()[3] == hashlib.sha256(BINARY).hexdigest()
+                        return offer
+                    offer = create_offer(command)
+                    try:
+                        with socket.create_connection(("127.0.0.1", encrypted_port), timeout=5) as raw:
+                            with ssl.create_default_context().wrap_socket(raw, server_hostname="127.0.0.1"):
+                                raise AssertionError("Untrusted certificate accepted")
+                    except ssl.SSLCertVerificationError:
+                        pass
+                    receive_tls_offer(encrypted_port, tls_context, offer, "0" * 64, False)
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as second:
+                        second.settimeout(8)
+                        second.connect(("127.0.0.1", encrypted_port))
+                        def second_command(message, expected):
+                            second.send(crypt("aid_transport_encrypt", message.encode()))
+                            data = crypt("aid_transport_decrypt", second.recv(65535)).decode()
+                            assert expected in data, (message, data)
+                            return data
+                        second_command("/enable test-password", "Privileged mode enabled")
+                        second_offer = create_offer(second_command)
+                        # First client owns an in-flight TLS connection while
+                        # the other consumes its own independently issued token.
+                        with socket.create_connection(("127.0.0.1", encrypted_port), timeout=5) as raw:
+                            with tls_context.wrap_socket(raw, server_hostname="127.0.0.1") as first:
+                                first.sendall((offer.split()[1] + "\n").encode())
+                                with first.makefile("rb") as reader:
+                                    assert reader.readline().rstrip(b"\n") == offer.encode()
+                                    receive_tls_offer(encrypted_port, tls_context, second_offer)
+                                    assert reader.read(int(offer.split()[2])) == BINARY
+                                    first.sendall(b"OK\n")
+                        require_tcp_closed(encrypted_port)
+                        # Revoked authorization cannot consume a previously issued offer.
+                        revoked = create_offer(second_command)
+                        second_command("/disable", "User mode")
+                        receive_tls_offer(encrypted_port, tls_context, revoked, acknowledge=False)
+                        require_tcp_closed(encrypted_port)
+                    command("/status", "AID")
+                    # Reopening the same TCP port must not make a consumed token reusable.
+                    new_offer = create_offer(command)
+                    receive_tls_offer(encrypted_port, tls_context, new_offer, offer.split()[1], False)
+                    receive_tls_offer(encrypted_port, tls_context, new_offer)
+                    require_tcp_closed(encrypted_port)
+                native = os.environ.get("AID_WEB_TEXT_CLIENT")
+                if native:
+                    run_native_transfer(Path(native).resolve(), encrypted_port, str(cert), root / "client-downloads")
+                    require_tcp_closed(encrypted_port)
+                    run_native_transfer(Path(native).resolve(), encrypted_port, str(cert),
+                                        root / "client-collision", collision=True)
+                    require_tcp_closed(encrypted_port)
+                    print("Web native text client TLS file transfer, SHA-256, no overwrite and private publication: PASS")
+                print("Web daemon same-port TLS, bad certificate/token, concurrent transfers, revocation, replay and listener closure: PASS")
                 if unix_available:
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                         client.settimeout(8)
@@ -618,7 +769,7 @@ def main():
         root = Path(directory)
         cert, key = root / "certificate.pem", root / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                        "-subj", "/CN=fixture.example", "-addext", "subjectAltName=DNS:fixture.example",
+                        "-subj", "/CN=fixture.example", "-addext", "subjectAltName=DNS:fixture.example,IP:127.0.0.1",
                         "-out", str(cert), "-keyout", str(key)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         bad_ca, bad_key = root / "untrusted.pem", root / "untrusted-key.pem"
@@ -643,7 +794,7 @@ def main():
             run_direct(sys.argv[1], sys.argv[2], settings)
             run_downloads(sys.argv[1], sys.argv[2], settings, root)
             if len(sys.argv) > 3:
-                run_daemon(sys.argv[3], sys.argv[2], settings, search.server_port)
+                run_daemon(sys.argv[3], sys.argv[2], settings, search.server_port, cert, key)
         finally:
             for server in (search, pages):
                 server.shutdown()
