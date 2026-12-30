@@ -35,11 +35,20 @@ bool web_config_load(WebConfig *config)
     config->max_results = 5;
     config->requests_per_minute = 30;
     config->timeout_seconds = 10;
+    config->fetch_enabled = false;
+    config->fetch_timeout_seconds = 20;
+    config->fetch_max_bytes = 1048576;
+    config->fetch_max_text = 32768;
     if (!read_uint("AID_WEB_MAX_RESULTS", 1, WEB_RESULT_MAX, &config->max_results) ||
         !read_uint("AID_WEB_TIMEOUT", 1, 20, &config->timeout_seconds) ||
         !read_uint("AID_WEB_REQUESTS_PER_MINUTE", 1, 120, &config->requests_per_minute) ||
         !read_bool("AID_WEB_ALLOW_HTTP", &config->allow_http) ||
-        !read_bool("AID_WEB_DEBUG", &config->debug)) return false;
+        !read_bool("AID_WEB_DEBUG", &config->debug) ||
+        !read_bool("AID_WEB_FETCH_ENABLED", &config->fetch_enabled) ||
+        !read_uint("AID_WEB_FETCH_TIMEOUT", 1, 30, &config->fetch_timeout_seconds) ||
+        !read_uint("AID_WEB_FETCH_MAX_BYTES", 4096, WEB_FETCH_BODY_MAX, &config->fetch_max_bytes) ||
+        !read_uint("AID_WEB_FETCH_MAX_TEXT", 512, WEB_FETCH_TEXT_MAX, &config->fetch_max_text))
+        return false;
 
     const char *provider = getenv("AID_WEB_PROVIDER");
     const char *endpoint = getenv("AID_WEB_SEARXNG_URL");

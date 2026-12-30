@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static size_t decode_utf8(const unsigned char *source, size_t remaining, uint32_t *codepoint)
+size_t web_decode_utf8(const unsigned char *source, size_t remaining, uint32_t *codepoint)
 {
     unsigned char first = source[0];
     if (first < 0x80) { *codepoint = first; return 1; }
@@ -24,7 +24,7 @@ static size_t decode_utf8(const unsigned char *source, size_t remaining, uint32_
     return width;
 }
 
-static bool unsafe_character(uint32_t codepoint)
+bool web_unsafe_character(uint32_t codepoint)
 {
     return codepoint <= 0x20 || (codepoint >= 0x7f && codepoint <= 0x9f) ||
         codepoint == 0xad || codepoint == 0x061c ||
@@ -40,8 +40,8 @@ bool web_clean_text(const char *source, size_t length, char *output, size_t capa
     bool pending_space = false;
     for (size_t index = 0; index < length;) {
         uint32_t codepoint = 0;
-        size_t width = decode_utf8((const unsigned char *)source + index, length - index, &codepoint);
-        if (!width || unsafe_character(codepoint)) {
+        size_t width = web_decode_utf8((const unsigned char *)source + index, length - index, &codepoint);
+        if (!width || web_unsafe_character(codepoint)) {
             pending_space = used != 0;
             index += width ? width : 1;
             continue;

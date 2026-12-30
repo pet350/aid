@@ -441,8 +441,9 @@ provider support and UNIX/serial tests still need target-system verification.
     AD/OpenLDAP schema definitions. Stronger transport remains a future task.
 11. [Web search](plugins/web/README.md): web-search-dev1 adds SearXNG search,
     source links, numbered session results, public business contact searches
-    and Gemini tool dispatch. Controlled live webpage retrieval and dedicated
-    business directory providers are next.
+    and Gemini tool dispatch. Dev2 adds opt-in public HTTPS page retrieval
+    with numbered text sections, automatic webopen, address/redirect checks
+    and bounded transfers. A dedicated business directory provider is next.
 12. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 

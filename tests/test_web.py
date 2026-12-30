@@ -52,7 +52,7 @@ class MockAPI(BaseHTTPRequestHandler):
             assert parsed.path == "/search", parsed.path
             query = arguments.pop("q")[0]
             assert arguments == {"format": ["json"], "categories": ["general"], "safesearch": ["1"]}
-            assert self.headers["User-Agent"].startswith("AID-web/0.1.0")
+            assert self.headers["User-Agent"].startswith("AID-web/0.2.0")
             with LOCK:
                 REQUESTS.append(query)
             if query == "Rate":
@@ -104,7 +104,7 @@ class MockAPI(BaseHTTPRequestHandler):
             assert self.path.startswith("/v1beta/models/test:generateContent?key=")
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             declarations = [item for group in body["tools"] for item in group["functionDeclarations"]]
-            assert {item["name"] for item in declarations} == {"web", "business"}
+            assert {item["name"] for item in declarations} == {"web", "business", "webopen"}
             assert next(item for item in declarations if item["name"] == "business")[
                 "parametersJsonSchema"]["required"] == ["business", "location"]
             if len(body["contents"]) == 1:
@@ -138,8 +138,8 @@ def run_direct(module_path, port):
     module.aid_plugin_get_descriptor.restype = C.POINTER(Descriptor)
     descriptor = module.aid_plugin_get_descriptor().contents
     assert descriptor.abi_version == 1 and descriptor.name == b"web"
-    assert descriptor.operation_count == 2
-    assert [descriptor.operations[index].flags for index in range(2)] == [13, 13]
+    assert descriptor.operation_count == 3
+    assert [descriptor.operations[index].flags for index in range(3)] == [13, 13, 13]
     old_env = os.environ.copy()
     try:
         def start(settings, success=True):
@@ -170,12 +170,16 @@ def run_direct(module_path, port):
         state = start({})
         try:
             call(state, "status", "not configured")
+            call(state, "open 1", "page retrieval disabled", False)
+            call(state, '{"result":1}', "page retrieval disabled", False, command=2)
             call(state, "test", "provider not configured", False)
             assert not REQUESTS
         finally:
             descriptor.shutdown(state)
         for override in ({"AID_WEB_ALLOW_HTTP": "0"}, {"AID_WEB_PROVIDER": "invalid"},
                          {"AID_WEB_MAX_RESULTS": "9"}, {"AID_WEB_TIMEOUT": "0"},
+                         {"AID_WEB_FETCH_ENABLED": "yes"}, {"AID_WEB_FETCH_TIMEOUT": "31"},
+                         {"AID_WEB_FETCH_MAX_BYTES": "2097153"}, {"AID_WEB_FETCH_MAX_TEXT": "511"},
                          {"AID_WEB_REQUESTS_PER_MINUTE": "0"},
                          {"AID_WEB_SEARXNG_URL": "file:///etc/passwd"},
                          {"AID_WEB_SEARXNG_URL": "https://user:pass@example.org/search"},

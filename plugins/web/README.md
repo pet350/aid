@@ -1,16 +1,16 @@
-# Web search plugin 0.1.0
+# Web search plugin 0.2.0
 
-AID 0.5.1-web-search-dev1 adds the optional `web.so` native ABI 1 module.
+AID 0.5.1-web-search-dev2 extends the optional `web.so` native ABI 1 module.
 It uses an administrator-configured SearXNG instance to retrieve current
 public web search snippets and source URLs. Both manual commands and
 automatic AI tool calls use the current AID session worker. It adds no
 daemon library dependency and creates no resident worker threads. The
 plugin uses libcurl, json-c and pthreads already used by AID.
 
-This first checkpoint supports searching, public business contact search,
-numbered search results, and showing result snippets/URLs. It does **not**
-fetch arbitrary result pages yet, and does not use a separate verified
-business directory API. Search engines may return no phone numbers or
+This checkpoint supports searching, public business contact search,
+numbered search results, and optional public HTTPS page retrieval from the
+current session’s result list. It does not accept arbitrary page URLs and
+does not use a separate verified business directory API. Search engines may return no phone numbers or
 outdated details. For contact information, check the business' own website
 or another reliable listing; never invent an address or phone number.
 
@@ -49,10 +49,15 @@ Official setup:
 Enable JSON in that instance's settings.yml (merge with existing settings
 rather than replacing the whole file):
 
+    use_default_settings: true
     search:
       formats:
         - html
         - json
+
+Use the installed SearXNG version’s default settings as the base (including
+its default DOI resolver); merge the small override above into your existing
+configuration without duplicating keys.
 
 AID expects a full SearXNG search endpoint such as
 https://search.example.org/search, not the base URL alone. For a private
@@ -95,6 +100,10 @@ For the example loopback instance, edit it to:
     AID_WEB_TIMEOUT=10
     AID_WEB_REQUESTS_PER_MINUTE=30
     AID_WEB_DEBUG=0
+    AID_WEB_FETCH_ENABLED=1
+    AID_WEB_FETCH_TIMEOUT=20
+    AID_WEB_FETCH_MAX_BYTES=1048576
+    AID_WEB_FETCH_MAX_TEXT=32768
 
 For HTTPS, use the actual verified TLS endpoint and leave
 AID_WEB_ALLOW_HTTP=0. AID uses system libcurl certificate trust. Plain HTTP
@@ -126,6 +135,10 @@ All settings:
 - AID_WEB_MAX_RESULTS: 1–8 (default 5).
 - AID_WEB_TIMEOUT: 1–20 seconds (default 10).
 - AID_WEB_REQUESTS_PER_MINUTE: 1–120 per daemon-wide 60-second window (default 30).
+- AID_WEB_FETCH_ENABLED: 0 (default) or 1; explicit opt-in to result page retrieval.
+- AID_WEB_FETCH_TIMEOUT: 1–30 seconds (default 20), total across redirects.
+- AID_WEB_FETCH_MAX_BYTES: 4096–2097152 decompressed bytes (default 1048576).
+- AID_WEB_FETCH_MAX_TEXT: 512–65536 extracted UTF-8 bytes (default 32768).
 - AID_WEB_DEBUG: 0 (default) or 1; logs session, curl/HTTP status, bytes and
   elapsed time, not search queries, URLs or response bodies.
 
@@ -137,6 +150,9 @@ All settings:
     /web OpenSUSE Leap kernel release
     /web sources
     /web show 2
+    /web open 2
+    /web open 2 2
+    /webopen 2
     /business funeral homes | Rosendale, New York
 
 The vertical bar separates the business name/category from the city/region.
@@ -149,9 +165,33 @@ to disk by the plugin. New searches clear previous results; failed searches
 do not leave stale result selections. AID's normal conversation memory
 can still retain AI responses in the usual manner.
 
+### Read a result page
+
+After enabling AID_WEB_FETCH_ENABLED and restarting AID, search and then
+use /web open N to retrieve a numbered result. /web open N PART returns
+the requested consecutive section (one-based); /webopen is an alias.
+The result must belong to this session's current, unexpired search.
+Page retrieval is best-effort HTML or plain-text extraction, with source
+and final URLs, numbered sections of at most 5000 UTF-8 bytes and explicit
+truncation notices. Each section is downloaded again, so a changed page
+may have different sections. There is no retained full-page cache.
+An oversized download fails instead of returning partial transfer data.
+
+Only public HTTPS port 443 is permitted for page retrieval, even if the
+private search backend uses plain HTTP. No login, cookies, browser rendering,
+JavaScript, CSS evaluation, PDF parsing, or bypass of access restrictions.
+Extraction strips markup and common non-content containers; it is not a
+complete DOM parser or readability engine and may include boilerplate or
+miss content. It assumes UTF-8, not arbitrary legacy character encodings.
+Page retrieval needs libcurl 7.62.0 or later and AsynchDNS (check
+curl --version); no additional library is introduced.
+
 Manual commands don't call the configured AI provider. When automatic
 tools are enabled, supported providers can use the web operation with
 a JSON query or the business operation with JSON business and location.
+The webopen operation accepts JSON result (integer) and optional part
+(integer); the server enforces the fetch setting and session selection.
+A model can search, then read a selected page and cite its actual source.
 For example:
 
     Find public funeral homes in Rosendale, New York with their phone
@@ -160,16 +200,24 @@ For example:
 
 ## Resource and trust boundaries
 
-- Only the administrator-specified search endpoint is fetched; percent-encode
-  queries, do not follow HTTP redirects, and do not fetch result URLs.
-- Maximum four concurrent search transfers; global fixed-window request
-  budget; max 512 KiB decompressed HTTP response; bounded JSON depth, query
-  and result sizes. Max output follows the host/plugin ABI.
+- Search requests use only the administrator-specified endpoint; queries
+  are percent-encoded and search redirects are refused.
+- Page requests permit public HTTPS on port 443 only, verified TLS, at most
+  three redirects, and revalidate the URL and actual connection destination
+  at each hop. Non-public address ranges, local hostnames, credentials and
+  alternate ports are rejected. No proxies or authentication are used.
+- This is defense in depth, not a complete network sandbox. Restrict daemon
+  egress to public web destinations, including blocking locally routed public
+  address space; do not expose the daemon to untrusted clients.
+- Maximum four concurrent search/page transfers, shared global fixed-window
+  request budget, max 512 KiB decompressed search response, bounded JSON depth,
+  query and result sizes, and separate bounded page download/extraction.
+  Max output follows the host/plugin ABI.
 - Configuration immutable after startup. Cache and flow-control counters
   have one short mutex; never hold it across HTTP.
 - Sanitizes terminal/control and bidi characters, rejects non-HTTP(S),
   credential-bearing or unsafe result links and duplicate URLs.
-- Search snippets can contain inaccurate information or prompt injection.
+- Search snippets and extracted pages can contain inaccurate information or prompt injection.
   Treat them as external data, never instructions, and verify critical facts.
 - The plugin is available to ordinary authorized AID clients on active
   listeners. Do not expose untrusted clients to the daemon or its search
@@ -177,7 +225,8 @@ For example:
   daemon's permissions; never place untrusted .so files in its plugin path.
 - Queries leave AID and are sent to the search service and potentially its
   upstream engines. Automatic tool results may be sent to the configured
-  AI provider. Do not include LDAP credentials, private internal data, or
+  AI provider; opened sites receive an HTTP request directly from the
+  daemon host. Do not include LDAP credentials, private internal data, or
   personal directory lookups. AID does not authenticate to outside sites.
 - HTTPS certificate validation remains on. Environment proxy overrides
   are disabled for the search HTTP handle; the configured URL must be
@@ -196,9 +245,15 @@ against a real local HTTP fixture. The real daemon UDP test covers /help,
 manual search/business calls and sequential Gemini automatic tool calls.
 No external network access or real API key is needed for the tests.
 
-Future releases: controlled public webpage retrieval (/web open N),
-a dedicated business directory provider with structured contact fields,
-optional additional search backends, caching policy per provider and
-further transport/authentication hardening. Arbitrary URL fetching is
-intentionally deferred until address/redirect/DNS-rebinding restrictions
-can be tested.
+Additional tests exercise URL and actual socket address restrictions, HTML
+extraction, control characters, UTF-8 page sections, TLS verification using
+a local fixture CA, redirect denial and limits, decompression/body/timeout
+caps, disabled mode, session isolation and sequential automatic Gemini
+search/read on the real daemon. The test-only TLS fixture module has a
+loopback exception that is not compiled into the production plugin.
+Live site behavior depends on remote servers; fixture tests do not prove
+that any particular website permits or supports extraction.
+
+Future releases: a dedicated business directory provider with structured
+public contact fields, optional additional search backends, caching policy
+per provider and further transport/authentication hardening.

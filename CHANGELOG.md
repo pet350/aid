@@ -1,3 +1,16 @@
+## 0.5.1-web-search-dev2 (public webpage retrieval checkpoint)
+
+- web.so 0.2.0: optional /web open N [part], /webopen and automatic
+  webopen AI tool for session-scoped numbered search results.
+- Explicit opt-in; verified public HTTPS port 443 only; address validation
+  at actual socket creation, checked redirects, no proxies or authentication.
+- Bounded download, deadline, text extraction and UTF-8 page sections
+  without retaining downloaded pages; shares search concurrency and quota.
+- Best-effort HTML/plain text extraction; no browser, script execution,
+  PDF or arbitrary URL fetch. No change to plugin ABI or client.
+- Local real TLS test fixtures, URL/address and extraction unit tests,
+  real UDP manual open and Gemini sequential search/read regression tests.
+
 ## 0.5.1-web-search-dev1 (public web search checkpoint)
 
 - web.so 0.1.0 optional native plugin, configured SearXNG JSON search
