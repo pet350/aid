@@ -437,8 +437,10 @@ provider support and UNIX/serial tests still need target-system verification.
     Dev9 adds optional privileged AI reads and relative DNs. Keep
     authentication in the core LDAP worker; no plaintext UDP or serial.
     LDAP admin dev1 adds confirmed local add/metadata modification;
-    deletion, rename, schema updates and stronger transport remain next.
-11. Network: bounded diagnostic operations, with authorization and allowlists
+    dev2 adds separately gated rename, single-entry delete and additive custom
+    AD/OpenLDAP schema definitions. Stronger transport remains a future task.
+11. Web search and public business directory lookup: next optional plugin.
+12. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 
 Future optional modules: market-data/watchlist tools, paper-trading analysis
@@ -447,4 +449,4 @@ planned for the initial plugin expansion.
 
 Live unloading and full rolling history redesign remain outside this checkpoint.
 
-LDAP admin dev1: see [confirmed record administration](plugins/ldap/README.md#confirmed-record-administration-030) for the default-off local write operation and test instructions.
+LDAP admin dev2: see [confirmed record administration](plugins/ldap/README.md#confirmed-record-administration-04x) for the default-off local write operation and test instructions.

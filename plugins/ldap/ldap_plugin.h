@@ -9,12 +9,12 @@
 #include <pthread.h>
 #include <time.h>
 
-#define LDAP_PLUGIN_VERSION "0.3.1"
+#define LDAP_PLUGIN_VERSION "0.4.0"
 #define LDAP_PLUGIN_MAX_CONFIG 16384
 #define LDAP_PLUGIN_MAX_DN 2048
 #define LDAP_PLUGIN_MAX_FILTER 2048
 #define LDAP_PLUGIN_MAX_ENTRIES 100
-#define LDAP_WRITE_MAX_FIELDS 12
+#define LDAP_WRITE_MAX_FIELDS 20
 #define LDAP_WRITE_MAX_VALUE 512
 #define LDAP_WRITE_MAX_PENDING 32
 #ifndef LDAP_WRITE_TTL
@@ -22,10 +22,29 @@
 #endif
 #define LDAP_WRITE_TOKEN_LENGTH 32
 
+typedef enum {
+    LDAP_SCHEMA_NONE = 0,
+    LDAP_SCHEMA_AD,
+    LDAP_SCHEMA_OPENLDAP
+} LdapSchemaFormat;
+
+typedef struct {
+    bool enabled;
+    LdapSchemaFormat format;
+    char *base_dn;
+    char *bind_dn;
+    char *password;
+    char *oid_prefix;
+    char *name_prefix;
+} LdapSchemaConfig;
+
 typedef struct {
     bool use_system_ldap;
     bool allow_ai_read; /* Explicit permission to disclose read results to provider. */
     bool allow_write;
+    bool allow_delete;
+    bool allow_rename;
+    LdapSchemaConfig schema;
     char *write_base_dn;
     char *write_bind_dn;
     char *write_password;
@@ -45,8 +64,17 @@ typedef struct {
     char value[LDAP_WRITE_MAX_VALUE + 1];
 } LdapWriteField;
 
+typedef enum {
+    LDAP_WRITE_ADD = 0,
+    LDAP_WRITE_MODIFY,
+    LDAP_WRITE_DELETE,
+    LDAP_WRITE_RENAME,
+    LDAP_WRITE_SCHEMA_ADD
+} LdapWriteKind;
+
 typedef struct {
-    bool add;
+    LdapWriteKind kind;
+    char new_rdn[LDAP_WRITE_MAX_VALUE + 1];
     char dn[LDAP_PLUGIN_MAX_DN + 1];
     size_t field_count;
     LdapWriteField fields[LDAP_WRITE_MAX_FIELDS];
@@ -80,6 +108,10 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
 void ldap_plugin_config_free(LdapPluginContext *context);
 int ldap_plugin_connect(const LdapPluginContext *context, LdapRequestContext *request);
 int ldap_plugin_connect_write(const LdapPluginContext *context, LdapRequestContext *request);
+int ldap_plugin_connect_schema(const LdapPluginContext *context, LdapRequestContext *request);
+bool ldap_plugin_schema_config_valid(const LdapPluginConfig *config);
+bool ldap_plugin_schema_prepare(const LdapPluginConfig *config, const char *input, bool attribute, LdapWriteOperation *operation);
+bool ldap_plugin_schema_verify(const LdapPluginContext *context, LdapRequestContext *request);
 void ldap_plugin_disconnect(LdapRequestContext *request);
 bool ldap_plugin_dn_is_descendant(const char *dn, const char *base);
 int ldap_plugin_write(void *plugin_state, AIDPluginIO *io);

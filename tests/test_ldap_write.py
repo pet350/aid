@@ -13,6 +13,7 @@ import time
 
 from test_ldap_plugin import (BASE, LOOKUP, WRITER, WRITE_BASE, WRITES, BINDS, ERRORS,
                               Directory, LDAPServer, SystemLDAP, Host, module_init,
+                              AD_SCHEMA, OPEN_SCHEMA_BASE, SCHEMA_WRITER,
                               certificate, invoke, independent_config)
 from test_weather import Descriptor
 
@@ -38,6 +39,7 @@ def main():
         os.environ["AID_LDAP_PLUGIN_CONFIG"] = str(config)
         os.environ.pop("AID_LDAP_PLUGIN_PASSWORD", None)
         os.environ.pop("AID_LDAP_WRITE_PASSWORD", None)
+        os.environ.pop("AID_LDAP_SCHEMA_PASSWORD", None)
         with LDAPServer(("127.0.0.1", 0), Directory) as server:
             server.tls = tls
             server.starttls = False
@@ -67,10 +69,11 @@ def main():
             assert rc == 0
             try:
                 call(state, add, "disabled", -1)
+                call(state, "schema-attribute aidNote | oid=1.3.6.1.4.1.99999.1 | type=string | single=Yes", "schema writes disabled", -1)
             finally:
                 descriptor.shutdown(state)
             for invalid in ("ALLOW_WRITE=Yes\n", "ALLOW_AI_WRITE=Yes\n", "ALLOW_SCHEMA_WRITE=Yes\n",
-                            "REQUIRE_WRITE_CONFIRMATION=No\n",
+                            "REQUIRE_WRITE_CONFIRMATION=No\n", "ALLOW_DELETE=Yes\n", "ALLOW_RENAME=Yes\n",
                             write_config.replace(WRITER.decode(), LOOKUP.decode()),
                             write_config.replace(WRITE_BASE.decode(), BASE.decode()),
                             write_config.replace(WRITE_BASE.decode(), "OU=Outside,DC=other")):
@@ -151,6 +154,99 @@ def main():
             finally:
                 descriptor.shutdown(state)
 
+            # Explicit record deletion and same-parent rename.
+            config.write_text(base_config + write_config + "ALLOW_DELETE=Yes\nALLOW_RENAME=Yes\n")
+            rc, state = module_init(module, host)
+            assert rc == 0
+            try:
+                before = len(WRITES)
+                for invalid in ("delete " + WRITE_BASE.decode(), "delete " + target + " | x=y",
+                                "delete CN=Schema," + WRITE_BASE.decode(),
+                                "delete CN=Other,CN=Configuration," + WRITE_BASE.decode(),
+                                "rename " + target + " | CN=WrongType",
+                                "rename " + target + " | OU=New,DC=other",
+                                "rename " + target + " | OU=New+CN=Other"):
+                    call(state, invalid, "invalid write", -1)
+                token = stage(state, "rename " + target + " | OU=New")
+                assert len(WRITES) == before
+                call(state, "confirm " + token, "succeeded")
+                assert WRITES[-1] == (0x6c, target.encode(), {b"new_rdn": [b"OU=New"]})
+                token = stage(state, "delete OU=New," + WRITE_BASE.decode())
+                call(state, "confirm " + token, "succeeded")
+                assert WRITES[-1] == (0x4a, b"OU=New," + WRITE_BASE, {})
+                call(state, "confirm " + token, "no matching", -1)
+            finally:
+                descriptor.shutdown(state)
+
+            # Additive schema only, with distinct credentials and server verification.
+            schema_config = ("ALLOW_SCHEMA_WRITE=Yes\nschema_format=ad\nschema_base_dn={}\n"
+                             "schema_bind_dn={}\nschema_password=schema-fixture-password\n"
+                             "schema_oid_prefix=1.3.6.1.4.1.99999\nschema_name_prefix=aid\n"
+                             ).format(AD_SCHEMA.decode(), SCHEMA_WRITER.decode())
+            attribute = "schema-attribute aidNote | oid=1.3.6.1.4.1.99999.1 | type=string | single=Yes"
+            auxiliary = "schema-class aidRecord | oid=1.3.6.1.4.1.99999.2 | may=aidNote"
+            for format_name, schema_base in (("ad", AD_SCHEMA), ("openldap", OPEN_SCHEMA_BASE)):
+                server.active_directory = format_name == "ad"
+                settings = schema_config.replace("schema_format=ad", "schema_format=" + format_name).replace(AD_SCHEMA.decode(), schema_base.decode())
+                config.write_text(base_config + settings)
+                rc, state = module_init(module, host)
+                assert rc == 0
+                try:
+                    before = len(WRITES)
+                    call(state, "status", "ALLOW_SCHEMA_WRITE=Yes")
+                    call(state, add, "disabled", -1)
+                    for invalid in (attribute.replace("aidNote", "otherNote"),
+                                    attribute.replace("99999.1", "99998.1"),
+                                    attribute.replace("type=string", "type=raw"),
+                                    auxiliary.replace("may=aidNote", "may=member"),
+                                    attribute + " | description=bad'quote"):
+                        call(state, invalid, "invalid write", -1)
+                    for attribute_type, ad_syntax, open_syntax in (
+                        ("integer", "2.5.5.9", "integerMatch"),
+                        ("boolean", "2.5.5.8", "booleanMatch"),
+                    ):
+                        preview = call(state, attribute.replace("type=string", "type=" + attribute_type),
+                                       ad_syntax if format_name == "ad" else open_syntax)
+                        assert "NOT applied" in preview
+                        call(state, "cancel", "cancelled")
+                    token = stage(state, attribute)
+                    assert len(WRITES) == before
+                    call(state, "confirm " + token, "succeeded")
+                    tag, dn, fields = WRITES[-1]
+                    assert tag == 0x68 and dn == b"CN=aidNote," + schema_base
+                    assert BINDS[-1] == (SCHEMA_WRITER, b"schema-fixture-password")
+                    if format_name == "ad":
+                        assert fields[b"objectClass"] == [b"attributeSchema"]
+                        assert fields[b"attributeID"] == [b"1.3.6.1.4.1.99999.1"]
+                        assert fields[b"attributeSyntax"] == [b"2.5.5.12"]
+                        assert fields[b"isSingleValued"] == [b"TRUE"]
+                    else:
+                        assert fields[b"objectClass"] == [b"olcSchemaConfig"]
+                        assert b"SINGLE-VALUE" in fields[b"olcAttributeTypes"][0]
+                    token = stage(state, auxiliary)
+                    call(state, "confirm " + token, "succeeded")
+                    tag, dn, fields = WRITES[-1]
+                    assert tag == 0x68 and dn == b"CN=aidRecord," + schema_base
+                    if format_name == "ad":
+                        assert fields[b"mayContain"] == [b"aidNote"]
+                        assert fields[b"objectClassCategory"] == [b"3"]
+                    else:
+                        assert b"AUXILIARY MAY ( aidNote )" in fields[b"olcObjectClasses"][0]
+                    call(state, "confirm " + token, "no matching", -1)
+                finally:
+                    descriptor.shutdown(state)
+            server.active_directory = True
+            config.write_text(base_config + schema_config.replace(AD_SCHEMA.decode(), "CN=Wrong," + BASE.decode()))
+            rc, state = module_init(module, host)
+            assert rc == 0
+            try:
+                before = len(WRITES)
+                token = stage(state, attribute)
+                call(state, "confirm " + token, "could not be verified", -1)
+                assert len(WRITES) == before
+            finally:
+                descriptor.shutdown(state)
+
             # Same write credentials and separate read bind in independent mode.
             config.write_text(independent_config(root, server) + write_config)
             rc, state = module_init(module, Host(C.sizeof(Host), None))
@@ -192,7 +288,7 @@ def main():
             server.shutdown()
         assert not ERRORS, ERRORS
     print("LDAP writes: disabled defaults, scope, independent bind, exact BER, explicit confirmation,"
-          " session/epoch, replay, cancel, expiry, output/queue limits, race, server refusal: PASS")
+          " session/epoch, replay, cancel, expiry, output/queue limits, race, server refusal, rename/delete and AD/OpenLDAP schema: PASS")
 
 
 if __name__ == "__main__":

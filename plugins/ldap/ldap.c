@@ -37,8 +37,9 @@ int aid_plugin_initialize_with_host(void **plugin_state, const AIDPluginHost *ho
             context->config.allow_encrypted_udp ? "enabled (legacy AID1)" : "disabled");
     fprintf(stderr, "[LDAP-PLUGIN] AI reads=%s\n",
             context->config.allow_ai_read ? "enabled (results disclosed to configured provider)" : "disabled");
-    fprintf(stderr, "[LDAP-PLUGIN] confirmed local writes=%s; AI/schema writes unavailable\n",
-            context->config.allow_write ? "enabled" : "disabled");
+    fprintf(stderr, "[LDAP-PLUGIN] confirmed local writes=%s; schema additions=%s; AI writes unavailable\n",
+            context->config.allow_write ? "enabled" : "disabled",
+            context->config.schema.enabled ? "enabled" : "disabled");
     if (context->config.allow_encrypted_udp)
         fprintf(stderr, "[LDAP-PLUGIN] WARNING: legacy AID1 lacks authentication/replay protection; use only an independently protected network\n");
     return 0;
@@ -138,7 +139,7 @@ static int execute(void *plugin_state, AIDPluginIO *io)
             "  /ldap tree [DN]              List direct children\n"
             "  /ldap schema [name]          Discover schema or look up a name\n"
             "Transport: local UNIX; encrypted UDP %s (legacy AID1).\n"
-            "AI read dispatch: %s. For local record writes: /ldap_write --help.\n",
+            "AI read dispatch: %s. For confirmed local writes: /ldap_write --help.\n",
             context->config.allow_encrypted_udp ? "explicitly enabled" : "disabled",
             context->config.allow_ai_read ? "opted in; results disclosed to provider" : "disabled");
         return 0;
@@ -159,9 +160,10 @@ static int execute(void *plugin_state, AIDPluginIO *io)
             context->config.search_scope == LDAP_SCOPE_ONELEVEL ? "one" : "sub",
             context->config.max_search_results, context->config.timeout_seconds,
             context->config.allow_ai_read ? "opted in (requires global tools and privilege)" : "disabled");
-        ldap_plugin_append(&request, "ALLOW_WRITE=%s\nALLOW_AI_WRITE=No\nALLOW_SCHEMA_WRITE=No\n"
+        ldap_plugin_append(&request, "ALLOW_WRITE=%s\nALLOW_AI_WRITE=No\nALLOW_SCHEMA_WRITE=%s\n"
                            "REQUIRE_WRITE_CONFIRMATION=Yes\nWrites: local UNIX only.\n",
-                           context->config.allow_write ? "Yes" : "No");
+                           context->config.allow_write ? "Yes" : "No",
+                           context->config.schema.enabled ? "Yes" : "No");
         return 0;
     }
     int result = ldap_plugin_query(context, &request, command, arguments);
@@ -253,7 +255,7 @@ static const AIDPluginOperation operations[] = {{
     .execute = execute_ai_read
 }, {
     .name = "ldap_write", .command = "/ldap_write",
-    .description = "Confirmed record creation/modification; /ldap_write --help (local UNIX only)",
+    .description = "Confirmed record and custom schema administration; /ldap_write --help (local UNIX only)",
     .flags = AID_PLUGIN_USER_CALLABLE | AID_PLUGIN_PRIVILEGED | AID_PLUGIN_LOCAL_ONLY,
     .execute = ldap_plugin_write
 }};

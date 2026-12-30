@@ -21,6 +21,8 @@ BASE = b"DC=example,DC=org"
 ENTRY = b"CN=Alice,OU=Users," + BASE
 LOOKUP = b"CN=lookup," + BASE
 WRITER = b"CN=aid-writer," + BASE
+SCHEMA_WRITER = b"CN=aid-schema-writer," + BASE
+OPEN_SCHEMA_BASE = b"cn=schema,cn=config"
 WRITE_BASE = b"OU=Sandbox," + BASE
 WRITES = []
 GROUP = b"CN=aid-admins,OU=Groups," + BASE
@@ -121,7 +123,8 @@ class Directory(socketserver.BaseRequestHandler):
                         BINDS.append((dn, password))
                     bound = ((dn == LOOKUP and password == b"fixture-password") or
                              (dn == ENTRY and password == b"user-password") or
-                             (dn == WRITER and password == b"write-fixture-password"))
+                             (dn == WRITER and password == b"write-fixture-password") or
+                             (dn == SCHEMA_WRITER and password == b"schema-fixture-password"))
                     result(sock, identifier, 0x61, 0 if bound else 49)
                 elif operation == 0x63:
                     assert bound
@@ -148,6 +151,9 @@ class Directory(socketserver.BaseRequestHandler):
                         else:
                             capability[b"subschemaSubentry"] = [OPEN_SCHEMA]
                         entry(sock, identifier, b"", capability)
+                    elif base == OPEN_SCHEMA_BASE:
+                        assert dn == SCHEMA_WRITER and scope == b"\x00"
+                        entry(sock, identifier, OPEN_SCHEMA_BASE, {b"objectClass": [b"olcSchemaConfig"]})
                     elif base == AD_SCHEMA:
                         assert scope == b"\x01"
                         entry(sock, identifier, b"CN=Common-Name," + AD_SCHEMA,
@@ -175,7 +181,7 @@ class Directory(socketserver.BaseRequestHandler):
                         continue
                     result(sock, identifier, 0x65)
                 elif operation in (0x68, 0x66):
-                    assert bound and dn == WRITER
+                    assert bound and dn in (WRITER, SCHEMA_WRITER)
                     _, target_dn, fields = unpack(body)
                     tag, modifications, remaining = unpack(fields)
                     assert tag == 0x30 and not remaining
@@ -198,11 +204,30 @@ class Directory(socketserver.BaseRequestHandler):
                             assert tag == 4
                             decoded.append(value)
                         changes[attribute] = decoded
-                    assert target_dn.endswith(b"," + WRITE_BASE)
+                    if dn == SCHEMA_WRITER:
+                        assert operation == 0x68
+                        assert target_dn.lower().endswith(b"," + (AD_SCHEMA if self.server.active_directory else OPEN_SCHEMA_BASE).lower())
+                    else:
+                        assert target_dn.endswith(b"," + WRITE_BASE)
                     with LOCK:
                         WRITES.append((operation, target_dn, changes))
                     result(sock, identifier, 0x69 if operation == 0x68 else 0x67,
                            50 if target_dn.startswith(b"CN=Denied,") else 0)
+                elif operation in (0x4a, 0x6c):
+                    assert bound and dn == WRITER
+                    changes = {}
+                    if operation == 0x4a:
+                        target_dn = body
+                    else:
+                        _, target_dn, fields = unpack(body)
+                        _, new_rdn, fields = unpack(fields)
+                        tag, delete_old, remaining = unpack(fields)
+                        assert tag == 1 and delete_old != b"\x00" and not remaining
+                        changes = {b"new_rdn": [new_rdn]}
+                    assert target_dn.endswith(b"," + WRITE_BASE)
+                    with LOCK:
+                        WRITES.append((operation, target_dn, changes))
+                    result(sock, identifier, 0x6b if operation == 0x4a else 0x6d)
                 elif operation == 0x6e:
                     assert bound
                     _, group_dn, fields = unpack(body)

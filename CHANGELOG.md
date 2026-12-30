@@ -1,3 +1,15 @@
+## 0.5.1-ldap-write-dev2 (LDAP administration completion checkpoint)
+
+- ldap.so 0.4.0: independently opt-in single-entry delete and same-parent
+  rename, with the existing scoped, delegated record writer and confirmations.
+- Separate, default-off schema additions for AD/Samba AD and OpenLDAP:
+  custom string/integer/boolean attributes and auxiliary classes, owned
+  OID/name prefixes, distinct credentials, server schema-base validation,
+  explicit preview, audit and one-time approval.
+- AI, UDP and serial writes remain prohibited; memory and client 0.1.9 unchanged.
+- Real libldap TLS fixture coverage for new write BER, scope, credential
+  separation, denied schema base and consumed confirmations.
+
 ## 0.5.1-ldap-write-dev1 (memory + LDAP administration integration)
 
 - Carry the confirmed LDAP add/modify prototype forward onto the tested memory

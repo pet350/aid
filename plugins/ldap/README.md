@@ -1,4 +1,4 @@
-# LDAP administration plugin 0.3.1
+# LDAP administration plugin 0.4.0
 
 AID 0.5.1-plugin-dev7 introduced a native, optional, **read-only** directory
 administration module for Samba AD / Active Directory and OpenLDAP.
@@ -8,8 +8,8 @@ call the AI provider. Dev9 adds optional, default-off AI read tools.
 The module binds on demand on the current session worker and releases the
 connection when the request ends. Dev8 adds an explicit, default-off opt-in
 for read-only administrative commands over legacy encrypted UDP.
-0.3.1 retains the 0.3.0 default-off, confirmed local record creation and metadata
-modification through a separate, manual-only `/ldap_write` operation.
+0.4.0 adds opt-in single-entry deletion, same-parent rename, and separately
+gated custom schema additions to the manual-only `/ldap_write` operation.
 
 ## Build and install
 
@@ -189,9 +189,8 @@ and restarting restores local-only access.
 provides encryption but no cryptographic packet authentication or replay
 protection. The legacy opt-in is intended only for an independently
 protected, trusted network, e.g. a secured VPN. Do not expose it directly
-to the Internet; prefer UNIX over SSH for real credentials. All future
-record/schema mutation commands require a separate security design and
-must not inherit this legacy UDP exception. Keep directory TLS verification
+to the Internet; prefer UNIX over SSH for real credentials. Record/schema mutation commands are local UNIX only; they do not inherit
+this legacy UDP exception. Keep directory TLS verification
 and restrictive read-only lookup ACLs in both configuration modes.
 
 ## Optional AI read access (dev9)
@@ -217,7 +216,7 @@ The dedicated ldap_read operation permits only search, get, tree, schema and
 rootdse. The model can specify a bounded search filter and optional search
 base within the configured directory; get uses a curated attribute list.
 No server/credential overrides, arbitrary attribute selection, add, modify,
-delete, rename, LDIF import or schema modification exist. Access is limited
+delete, rename, LDIF import or schema modification are exposed to AI. Access is limited
 by the same entry/output bounds and read-only bind ACLs as manual commands,
 plus the daemon's four-call tool budget.
 
@@ -254,7 +253,7 @@ Dev9 adds mock-provider end-to-end tests with real LDAP TLS and encrypted UDP,
 including default denial, transport restrictions, invalid read actions,
 revocation, queued privilege and history exclusion.
 
-## Confirmed record administration (0.3.x)
+## Confirmed record administration (0.4.x)
 
 Use a **development directory or dedicated sandbox OU**, not production
 accounts. The write account is separate from the lookup/authentication
@@ -265,6 +264,8 @@ in depth, not a substitute for delegated directory permissions.
 In the existing owner-only `/etc/aid/plugins/ldap.conf` (both modes):
 
     ALLOW_WRITE=Yes
+    ALLOW_DELETE=No
+    ALLOW_RENAME=No
     ALLOW_AI_WRITE=No
     ALLOW_SCHEMA_WRITE=No
     REQUIRE_WRITE_CONFIRMATION=Yes
@@ -328,12 +329,12 @@ department, mail. Allowed object classes: top, organizationalUnit,
 organizationalRole, person, organizationalPerson, inetOrgPerson, contact
 (directory schema dependent). Modify permits only the listed metadata,
 one replacement value per attribute. Empty values, password changes,
-account control, membership, ACLs and schema modifications are not supported.
-Deleting/renaming entries and LDIF import are deferred.
+account control, membership, ACL changes and arbitrary LDIF import are not supported.
+Schema additions are separately configured below.
 
 Writes are **never** accepted over either UDP listener, serial, or through
 AI tools. ALLOW_ENCRYPTED_UDP continues to apply to reads only. The settings
-ALLOW_AI_WRITE=Yes, ALLOW_SCHEMA_WRITE=Yes and REQUIRE_WRITE_CONFIRMATION=No
+ALLOW_AI_WRITE=Yes and REQUIRE_WRITE_CONFIRMATION=No
 are rejected, not silently ignored. AID1 lacks packet authentication/replay
 protection, so writes remain local UNIX-only until a stronger transport
 is available. Protect access to the local socket and privileged login.
@@ -348,7 +349,7 @@ logs and the LDAP server's own audit records:
     journalctl -u aid --no-pager | grep '\[LDAP-WRITE\]'
 
 `make test-ldap-write` covers TLS bind separation, exact LDAP ADD/MODIFY
-requests, default-off policy, scope and attribute validation, explicit
+requests, rename/delete and generated AD/OpenLDAP schema additions, default-off policy, scope and attribute validation, explicit
 confirmation, cross-session/epoch denial, expiry, replay, cancellation,
 queue/output bounds, concurrent confirmation and server refusal using
 disposable fixtures. `make test-ldap-plugin` includes those tests and
@@ -359,3 +360,77 @@ Configuration parsing now reports the physical line number and known option name
 for malformed, duplicate, out-of-range or unsupported settings. It does not log
 values or unknown option names, which could contain secrets. Owner/permission
 and file-read errors are reported separately.
+
+
+## Optional record deletion and rename
+
+Set `ALLOW_DELETE=Yes` and/or `ALLOW_RENAME=Yes` alongside
+`ALLOW_WRITE=Yes`, after delegating only the needed rights on the sandbox OU.
+Restart. Use the same explicit confirmation procedure for each action:
+
+    /ldap_write rename OU=Test,OU=AID-Sandbox,DC=example,DC=org | OU=Renamed
+    /ldap_write confirm TOKEN
+    /ldap_write delete OU=Renamed,OU=AID-Sandbox,DC=example,DC=org
+    /ldap_write confirm TOKEN
+
+Rename accepts one RDN of the same type (CN, OU or UID), does not move
+an entry to a different parent, and asks the server to delete the old RDN
+value. Descendants may follow renamed parents. Delete sends a single
+LDAP delete with no subtree-delete control; the server handles non-leaf
+entries and ACLs. CN=Schema, CN=Configuration, CN=config and CN=Subschema
+paths are additionally excluded from ordinary writes. Neither operation automatically rolls back. The preview
+identifies the target and operation, not an atomic assertion
+about its current identity or contents: inspect the entry first.
+
+## Optional additive schema administration
+
+Schema changes are fundamentally different from record edits. **Use an
+isolated test directory**, your organization's allocated numeric OID arc,
+a unique name prefix, and a separately authorized schema bind account.
+AD/Samba AD schema additions are forest-wide and cannot be deleted.
+OpenLDAP uses its writable cn=config tree. Do not grant these rights to
+the existing lookup or record writer account.
+
+Edit the existing settings (no duplicate options), using a real allocated
+OID arc in place of the placeholder:
+
+    ALLOW_SCHEMA_WRITE=Yes
+    schema_format=ad
+    schema_base_dn=CN=Schema,CN=Configuration,DC=example,DC=org
+    schema_bind_dn=CN=aid-schema-writer,OU=Services,DC=example,DC=org
+    schema_oid_prefix=YOUR_ALLOCATED_NUMERIC_OID_ARC
+    schema_name_prefix=aid
+
+Supply the password with AID_LDAP_SCHEMA_PASSWORD in the protected
+service EnvironmentFile, or schema_password in the private plugin config.
+The server URI and TLS configuration are shared with the configured read
+directory. Schema writes do not require ALLOW_WRITE=Yes; all three binds
+remain separate. For OpenLDAP use schema_format=openldap and
+schema_base_dn=cn=schema,cn=config; configure a dedicated bind authorized
+for that tree and reachable over verified TLS. Restart after configuring.
+At confirmation the module verifies AD RootDSE schemaNamingContext
+or OpenLDAP's olcSchemaConfig container before sending the LDAP Add.
+
+Example syntax, substituting unused child OIDs inside your allocated arc:
+
+    /ldap_write schema-attribute aidNote | oid=YOUR_OID.1 | type=string | single=Yes
+    /ldap_write confirm TOKEN
+    /ldap_write schema-class aidRecord | oid=YOUR_OID.2 | may=aidNote
+    /ldap_write confirm TOKEN
+
+The generated LDIF-equivalent fields, including the precise DN, appear
+in the preview. Supported attribute syntaxes are string, integer and
+boolean; single=Yes/No is mandatory. Class additions are auxiliary
+classes with up to six custom MAY attributes (repeat may=NAME).
+Both commands accept optional description=TEXT (up to 96 printable ASCII
+characters without quotes, backslash or delimiter). No arbitrary schema
+LDIF, editing existing attributes/classes, deletion, cache refresh,
+structural classes or attaching auxiliary classes to existing classes;
+those require the directory's supported administrative tools. On AD,
+schema cache/replication may delay availability of new attributes;
+check using directory tools before adding dependent classes. The fixture
+tests verify protocol fields, not live Samba/AD or OpenLDAP schema validation.
+
+References:
+- https://learn.microsoft.com/en-us/windows/win32/ad/extending-the-schema
+- https://www.openldap.org/doc/admin26/slapdconf2.html

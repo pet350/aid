@@ -3,7 +3,9 @@
 #include <string.h>
 #include <sys/time.h>
 
-static int connect_as(const LdapPluginContext *context, LdapRequestContext *request, bool write)
+typedef enum { LDAP_BIND_LOOKUP, LDAP_BIND_RECORD, LDAP_BIND_SCHEMA } LdapBindMode;
+
+static int connect_as(const LdapPluginContext *context, LdapRequestContext *request, LdapBindMode mode)
 {
     const LdapPluginConfig *config = &context->config;
     int version = LDAP_VERSION3;
@@ -39,9 +41,12 @@ static int connect_as(const LdapPluginContext *context, LdapRequestContext *requ
         status = ldap_start_tls_s(request->connection, NULL, NULL);
         if (status != LDAP_SUCCESS) goto failed;
     }
-    stage = write ? "write bind" : "lookup bind";
-    char *password = write ? config->write_password : config->lookup_password;
-    const char *bind_dn = write ? config->write_bind_dn : config->lookup_bind_dn;
+    stage = mode == LDAP_BIND_SCHEMA ? "schema bind" :
+            mode == LDAP_BIND_RECORD ? "write bind" : "lookup bind";
+    char *password = mode == LDAP_BIND_SCHEMA ? config->schema.password :
+                     mode == LDAP_BIND_RECORD ? config->write_password : config->lookup_password;
+    const char *bind_dn = mode == LDAP_BIND_SCHEMA ? config->schema.bind_dn :
+                          mode == LDAP_BIND_RECORD ? config->write_bind_dn : config->lookup_bind_dn;
     struct berval credential = {.bv_val = password, .bv_len = strlen(password)};
     status = ldap_sasl_bind_s(request->connection, bind_dn,
                              LDAP_SASL_SIMPLE, &credential, NULL, NULL, NULL);
@@ -53,14 +58,21 @@ failed:
 
 int ldap_plugin_connect(const LdapPluginContext *context, LdapRequestContext *request)
 {
-    return connect_as(context, request, false);
+    return connect_as(context, request, LDAP_BIND_LOOKUP);
 }
 
 int ldap_plugin_connect_write(const LdapPluginContext *context, LdapRequestContext *request)
 {
     if (!context->config.allow_write || !context->config.write_password)
         return -1;
-    return connect_as(context, request, true);
+    return connect_as(context, request, LDAP_BIND_RECORD);
+}
+
+int ldap_plugin_connect_schema(const LdapPluginContext *context, LdapRequestContext *request)
+{
+    if (!context->config.schema.enabled || !context->config.schema.password)
+        return -1;
+    return connect_as(context, request, LDAP_BIND_SCHEMA);
 }
 
 void ldap_plugin_disconnect(LdapRequestContext *request)

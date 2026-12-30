@@ -31,6 +31,11 @@ void ldap_plugin_config_free(LdapPluginContext *context)
     free(config->write_base_dn);
     free(config->write_bind_dn);
     clear_password(config->write_password);
+    free(config->schema.base_dn);
+    free(config->schema.bind_dn);
+    clear_password(config->schema.password);
+    free(config->schema.oid_prefix);
+    free(config->schema.name_prefix);
     memset(config, 0, sizeof(*config));
 }
 
@@ -78,7 +83,9 @@ static int set_option(LdapPluginConfig *config, const char *key, const char *val
         "lookup_bind_dn", "lookup_password", "ca_file", "timeout_seconds",
         "search_scope", "max_search_results", "ALLOW_ENCRYPTED_UDP", "ALLOW_AI_READ",
         "ALLOW_WRITE", "write_base_dn", "write_bind_dn", "write_password",
-        "ALLOW_AI_WRITE", "ALLOW_SCHEMA_WRITE", "REQUIRE_WRITE_CONFIRMATION"};
+        "ALLOW_AI_WRITE", "ALLOW_SCHEMA_WRITE", "REQUIRE_WRITE_CONFIRMATION",
+        "ALLOW_DELETE", "ALLOW_RENAME", "schema_format", "schema_base_dn",
+        "schema_bind_dn", "schema_password", "schema_oid_prefix", "schema_name_prefix"};
     size_t index;
     for (index = 0; index < sizeof(keys)/sizeof(keys[0]); ++index)
         if (!strcasecmp(key, keys[index])) break;
@@ -138,9 +145,29 @@ static int set_option(LdapPluginConfig *config, const char *key, const char *val
     case 12: result = copy_value(&config->write_base_dn, value); break;
     case 13: result = copy_value(&config->write_bind_dn, value); break;
     case 14: result = copy_value(&config->write_password, value); break;
-    case 15: case 16: /* Not available in this stage; fail closed. */
+    case 15: /* AI writes are not supported; fail closed. */
         result = strcasecmp(value, "no") && strcasecmp(value, "false") ? -1 : 0;
         break;
+    case 16: case 18: case 19: {
+        bool *option = index == 16 ? &config->schema.enabled :
+                       index == 18 ? &config->allow_delete : &config->allow_rename;
+        if (!strcasecmp(value, "yes") || !strcasecmp(value, "true")) *option = true;
+        else if (!strcasecmp(value, "no") || !strcasecmp(value, "false")) *option = false;
+        else break;
+        result = 0;
+        break;
+    }
+    case 20:
+        if (!strcasecmp(value, "ad")) config->schema.format = LDAP_SCHEMA_AD;
+        else if (!strcasecmp(value, "openldap")) config->schema.format = LDAP_SCHEMA_OPENLDAP;
+        else break;
+        result = 0;
+        break;
+    case 21: result = copy_value(&config->schema.base_dn, value); break;
+    case 22: result = copy_value(&config->schema.bind_dn, value); break;
+    case 23: result = copy_value(&config->schema.password, value); break;
+    case 24: result = copy_value(&config->schema.oid_prefix, value); break;
+    case 25: result = copy_value(&config->schema.name_prefix, value); break;
     case 17: /* Confirmation cannot be disabled. */
         result = strcasecmp(value, "yes") && strcasecmp(value, "true") ? -1 : 0;
         break;
@@ -293,6 +320,12 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
         config->write_password = NULL;
         if (copy_value(&config->write_password, write_password)) return -1;
     }
+    const char *schema_password = getenv("AID_LDAP_SCHEMA_PASSWORD");
+    if (schema_password) {
+        clear_password(config->schema.password);
+        config->schema.password = NULL;
+        if (copy_value(&config->schema.password, schema_password)) return -1;
+    }
     if (validate(config)) {
         fprintf(stderr, "[LDAP-PLUGIN] invalid LDAP URI, DN, credentials or connection options\n");
         return -1;
@@ -304,6 +337,14 @@ int ldap_plugin_config_load(LdapPluginContext *context, const AIDPluginHost *hos
          !strcasecmp(config->write_bind_dn, config->lookup_bind_dn) ||
          !config->write_password || !*config->write_password)) {
         fprintf(stderr, "[LDAP-PLUGIN] writes require a separate delegated bind and a strict descendant write_base_dn\n");
+        return -1;
+    }
+    if ((config->allow_delete || config->allow_rename) && !config->allow_write) {
+        fprintf(stderr, "[LDAP-PLUGIN] delete/rename require ALLOW_WRITE=Yes\n");
+        return -1;
+    }
+    if (config->schema.enabled && !ldap_plugin_schema_config_valid(config)) {
+        fprintf(stderr, "[LDAP-PLUGIN] schema writes require separate credentials, format, schema base and owned OID/name prefixes\n");
         return -1;
     }
     return 0;

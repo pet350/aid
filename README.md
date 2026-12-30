@@ -1,4 +1,4 @@
-# AID 0.5.1-ldap-write-dev1 — confirmed record administration and bounded conversation memory
+# AID 0.5.1-ldap-write-dev2 — confirmed record and custom schema administration and bounded conversation memory
 
 The 0.5.0 LDAP/native-tools milestone is the stable base. The optional
 [maps module](plugins/maps/README.md) provides driving, walking and cycling
@@ -32,9 +32,11 @@ permits automatic read-only LDAP tools for authorized AID# sessions when
 ai_tools_enabled=true; default No keeps directory access manual-only.
 Directory results may be sent to the configured AI provider. Restricted-tool
 turns are not retained in daemon chat history. The separate manual
-/ldap_write operation supports default-off, confirmed record add and metadata
-replace on local UNIX only, with a delegated write bind and restricted DN
-subtree. AI, legacy UDP and schema writes remain unavailable.
+/ldap_write supports default-off confirmed record add, metadata replacement,
+same-parent rename and single-entry delete within a delegated subtree.
+Separately gated additive custom schema attributes and auxiliary classes
+use independent credentials and an owned OID/name prefix. All writes are
+local UNIX only; AI, UDP and serial writes remain unavailable.
 
 
 See [README-LDAP.md](README-LDAP.md) for the optional LDAP authentication

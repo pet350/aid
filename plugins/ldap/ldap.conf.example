@@ -1,4 +1,4 @@
-# AID LDAP administration plugin 0.3.1, startup snapshot.
+# AID LDAP administration plugin 0.4.0, startup snapshot.
 # Install as /etc/aid/plugins/ldap.conf with mode 0600 if customization
 # is needed. No file is required for system mode.
 USE_SYSTEM_LDAP=Yes
@@ -25,11 +25,26 @@ ALLOW_AI_READ=No
 # and delegate only the intended add/metadata-modify rights to a separate
 # account. Never use an administrative account. Full DNs, unquoted.
 ALLOW_WRITE=No
+ALLOW_DELETE=No
+ALLOW_RENAME=No
 ALLOW_AI_WRITE=No
 ALLOW_SCHEMA_WRITE=No
 REQUIRE_WRITE_CONFIRMATION=Yes
 # write_base_dn=OU=AID-Sandbox,DC=example,DC=org
 # write_bind_dn=CN=aid-writer,OU=Services,DC=example,DC=org
 # write_password=   # Or AID_LDAP_WRITE_PASSWORD in a private EnvironmentFile.
-# The latter three flags cannot enable AI/schema writes or disable confirmation
-# in this release; unsupported settings are rejected.
+# ALLOW_DELETE and ALLOW_RENAME require ALLOW_WRITE=Yes and delegated ACLs.
+# AI writes and bypassing confirmation are always rejected.
+#
+# Additive custom schema development: separately enabled, local UNIX only.
+# Use a separate schema account, an isolated development directory and your
+# organization's allocated OID arc/name prefix. Do not use example OIDs.
+# schema_format=ad
+# schema_base_dn=CN=Schema,CN=Configuration,DC=example,DC=org
+# For OpenLDAP: schema_format=openldap and schema_base_dn=cn=schema,cn=config
+# schema_bind_dn=CN=aid-schema-writer,OU=Services,DC=example,DC=org
+# schema_password=   # Or AID_LDAP_SCHEMA_PASSWORD in a private EnvironmentFile.
+# schema_oid_prefix=YOUR_ALLOCATED_NUMERIC_OID_ARC
+# schema_name_prefix=aid
+# ALLOW_SCHEMA_WRITE is set above. Edit it, do not add a duplicate option.
+# AD additions are forest-wide and not deletable. Never test in production.

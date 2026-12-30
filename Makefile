@@ -140,7 +140,7 @@ test-dns: plugin-dns
 # LDAP administration is a separate module; standalone target works even
 # with WITH_LDAP=0 when OpenLDAP development libraries are installed.
 .PHONY: plugin-ldap install-ldap-plugin test-ldap-plugin test-ldap-write
-LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ldap_connection.c plugins/ldap/ldap_query.c plugins/ldap/ldap_write.c
+LDAP_PLUGIN_SRC = plugins/ldap/ldap.c plugins/ldap/ldap_config.c plugins/ldap/ldap_connection.c plugins/ldap/ldap_query.c plugins/ldap/ldap_write.c plugins/ldap/ldap_schema.c
 LDAP_PLUGIN_HEADERS = plugins/ldap/ldap_plugin.h include/aid_plugin.h
 plugin-ldap: plugins/ldap/ldap.so
 plugins/ldap/ldap.so: $(LDAP_PLUGIN_SRC) $(LDAP_PLUGIN_HEADERS)
