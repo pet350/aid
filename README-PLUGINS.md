@@ -446,6 +446,7 @@ provider support and UNIX/serial tests still need target-system verification.
     and bounded transfers. Dev3 adds confirmed server file downloads to a
     private directory, download quotas, SHA-256, optional AI proposals and
     privileged transport policy. Dev4 adds optional client TCP/TLS transfer through the daemon-owned manager.
+    Dev5 isolates transfer startup failures from main daemon operation.
 12. Network: bounded diagnostic operations, with authorization and allowlists
     before adding active probing.
 

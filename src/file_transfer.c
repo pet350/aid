@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/crypto.h>
+#include <openssl/err.h>
 #include <openssl/rand.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -340,35 +341,57 @@ static void *transfer_worker(void *opaque)
     return NULL;
 }
 
+/* A service cannot ask an interactive terminal for a PEM passphrase.
+ * Reject encrypted keys rather than blocking daemon startup. */
+static int reject_key_password(char *buffer, int size, int writing, void *context)
+{
+    (void)buffer;
+    (void)size;
+    (void)writing;
+    (void)context;
+    return 0;
+}
+
+static int transfer_start_failed(DaemonContext *daemon_context, const char *reason)
+{
+    aid_file_transfer_stop(daemon_context);
+    ERR_clear_error();
+    /* Do not populate the daemon's fatal error slot or log key material. */
+    AID_ERROR(daemon_context, "FILE", "%s", reason);
+    return -1;
+}
+
 int aid_file_transfer_start(DaemonContext *daemon_context)
 {
     if (!enabled_env("AID_FILE_TRANSFER_ENABLED")) return 0;
-    if (!enabled_env("AID_FILE_TRANSFER_ALLOW_LEGACY_UDP")) {
-        daemon_context_error(daemon_context, "file transfer requires explicit legacy UDP opt-in");
-        return -1;
-    }
+    if (!enabled_env("AID_FILE_TRANSFER_ALLOW_LEGACY_UDP"))
+        return transfer_start_failed(daemon_context,
+            "file transfer requires explicit AID_FILE_TRANSFER_ALLOW_LEGACY_UDP opt-in");
     AidFileTransferContext *transfers = &daemon_context->transfers;
     const char *certificate = getenv("AID_FILE_TRANSFER_CERT");
     const char *private_key = getenv("AID_FILE_TRANSFER_KEY");
+    if (!certificate || !*certificate || !private_key || !*private_key)
+        return transfer_start_failed(daemon_context,
+            "set both AID_FILE_TRANSFER_CERT and AID_FILE_TRANSFER_KEY");
     transfers->tls_context = SSL_CTX_new(TLS_server_method());
-    if (!certificate || !private_key || !transfers->tls_context ||
-        !SSL_CTX_set_min_proto_version(transfers->tls_context, TLS1_2_VERSION) ||
-        SSL_CTX_use_certificate_chain_file(transfers->tls_context, certificate) != 1 ||
-        SSL_CTX_use_PrivateKey_file(transfers->tls_context, private_key, SSL_FILETYPE_PEM) != 1 ||
-        SSL_CTX_check_private_key(transfers->tls_context) != 1) {
-        aid_file_transfer_stop(daemon_context);
-        daemon_context_error(daemon_context, "invalid file transfer TLS certificate/key");
-        return -1;
-    }
+    if (!transfers->tls_context ||
+        !SSL_CTX_set_min_proto_version(transfers->tls_context, TLS1_2_VERSION))
+        return transfer_start_failed(daemon_context, "cannot initialize TLS 1.2+ context");
+    SSL_CTX_set_default_passwd_cb(transfers->tls_context, reject_key_password);
+    if (SSL_CTX_use_certificate_chain_file(transfers->tls_context, certificate) != 1)
+        return transfer_start_failed(daemon_context,
+            "cannot load TLS certificate chain (check AID_FILE_TRANSFER_CERT)");
+    if (SSL_CTX_use_PrivateKey_file(transfers->tls_context, private_key, SSL_FILETYPE_PEM) != 1)
+        return transfer_start_failed(daemon_context,
+            "cannot load TLS private key (check AID_FILE_TRANSFER_KEY; key must be unencrypted and match certificate)");
+    if (SSL_CTX_check_private_key(transfers->tls_context) != 1)
+        return transfer_start_failed(daemon_context, "TLS private key does not match certificate");
     SSL_CTX_set_session_cache_mode(transfers->tls_context, SSL_SESS_CACHE_OFF);
     SSL_CTX_set_options(transfers->tls_context, SSL_OP_NO_TICKET);
     atomic_store(&transfers->running, true);
     for (size_t index = 0; index < AID_FILE_TRANSFER_WORKERS; ++index) {
-        if (pthread_create(&transfers->workers[index], NULL, transfer_worker, daemon_context)) {
-            aid_file_transfer_stop(daemon_context);
-            daemon_context_error(daemon_context, "cannot start file transfer worker");
-            return -1;
-        }
+        if (pthread_create(&transfers->workers[index], NULL, transfer_worker, daemon_context))
+            return transfer_start_failed(daemon_context, "cannot start file transfer worker");
         transfers->worker_count++;
     }
     AID_WARN(daemon_context, "FILE", "temporary TLS transfer enabled; legacy AID1 control requires an independently protected network");

@@ -24,7 +24,7 @@
 #include "ldap_auth.h"
 #include "file_transfer.h"
 
-const char *const AID_VERSION = "0.5.1-web-search-dev4";
+const char *const AID_VERSION = "0.5.1-web-search-dev5";
 static volatile sig_atomic_t shutdown_requested = 0;
 
 void on_signal(int signal_number)
@@ -158,13 +158,10 @@ int main(int argc, char **argv)
         curl_global_cleanup();
         return fail(&daemon_context, "LDAP worker startup failed");
     }
-    if (aid_file_transfer_start(&daemon_context) < 0) {
-        aid_ldap_worker_stop(&daemon_context);
-        aid_io_close(&daemon_context);
-        aid_plugins_shutdown(&daemon_context);
-        curl_global_cleanup();
-        return fail(&daemon_context, "file transfer startup failed");
-    }
+    /* Optional transfer startup unwinds its own resources on failure.
+     * Keep normal daemon services running without enabling TCP delivery. */
+    if (aid_file_transfer_start(&daemon_context) < 0)
+        AID_WARN(&daemon_context, "FILE", "TCP/TLS client delivery disabled; continuing normal daemon operation");
     aid_session_manager_start(&daemon_context);
 
     while (daemon_context.runtime.running && !shutdown_requested) {

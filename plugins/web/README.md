@@ -1,6 +1,6 @@
 # Web search plugin 0.4.0
 
-AID 0.5.1-web-search-dev4 extends the optional `web.so` native ABI 1 module.
+AID 0.5.1-web-search-dev5 extends the optional `web.so` native ABI 1 module.
 It uses an administrator-configured SearXNG instance to retrieve current
 public web search snippets and source URLs. Both manual commands and
 automatic AI tool calls use the current AID session worker. It adds no
@@ -376,7 +376,14 @@ The server uses TLS 1.2 or newer. This does NOT upgrade the legacy AID1
 UDP control channel: it lacks integrity and replay protection, so do not
 expose this feature to the public internet without independent protection.
 All Dev3 web download and encrypted UDP opt-ins still apply. If disabled,
-no file transfer workers or TCP listeners are started.
+no file transfer workers or TCP listeners are started. Dev5 also keeps AID
+running when the optional transfer subsystem cannot initialize. Check the
+`[FILE]` startup logs and /status (TCP/TLS file delivery); /webdownload status
+reports availability for the current privileged session. Missing/invalid TLS
+files or missing legacy opt-in disable only client delivery. Correct the
+settings and restart AID; server-only downloads and search continue when their
+own configuration is valid. Provide an unencrypted private key protected
+by owner-only permissions; the daemon never prompts for a PEM passphrase.
 
 On the client, make a private local directory (no symlink components):
 

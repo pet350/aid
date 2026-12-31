@@ -470,7 +470,7 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
         gint retry_maximum = daemon_context->retry.max_retries;
         gint retry_delay = daemon_context->retry.delay_sec;
         pthread_mutex_unlock(&daemon_context->stats.mutex);
-        response = command_response("AID %s\nProvider: %s\nModel: %s\nEncryption: %s\nListeners: %d\nSessions: %llu/%d\nRequests: %llu\nActive sessions: %llu\nUDP idle timeout: %zu seconds (0 disables)\nRetry: %s (%d retries, %d sec)\n%s",
+        response = command_response("AID %s\nProvider: %s\nModel: %s\nEncryption: %s\nListeners: %d\nSessions: %llu/%d\nRequests: %llu\nActive sessions: %llu\nUDP idle timeout: %zu seconds (0 disables)\nRetry: %s (%d retries, %d sec)\nTCP/TLS file delivery: %s\n%s",
                                     AID_VERSION, daemon_context->provider.provider, daemon_context->provider.model,
                                     encryption_status, daemon_context->listeners.count,
                                     (unsigned long long)active_sessions,
@@ -479,7 +479,9 @@ char *aid_commands_handle_session(DaemonContext *daemon_context, AidSession *ses
                                     (unsigned long long)active_sessions,
                                     daemon_context->runtime.session_idle_timeout,
                                     retry_enabled ? "enabled" : "disabled",
-                                    retry_maximum, retry_delay, privilege_prompt(session));
+                                    retry_maximum, retry_delay,
+                                    atomic_load(&daemon_context->transfers.running) ? "enabled" : "disabled",
+                                    privilege_prompt(session));
     } else if (!strcmp(command, "/stats")) {
         pthread_mutex_lock(&daemon_context->stats.mutex);
         guint64 requests_received = daemon_context->stats.requests;

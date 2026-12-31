@@ -541,6 +541,90 @@ def run_native_transfer(client_path, port, cert, destination, collision=False):
         os.close(slave)
 
 
+def test_transfer_startup_fallback(path, root, cfg, env, udp_port, encrypted_port, crypt):
+    # A broken optional TLS configuration must not take web search or the
+    # daemon down, nor allow a client-delivery confirmation to consume approval.
+    encrypted_key = root / "encrypted-key.pem"
+    subprocess.run(["openssl", "pkey", "-in", env["AID_FILE_TRANSFER_KEY"],
+                    "-aes-256-cbc", "-passout", "pass:fixture-only",
+                    "-out", str(encrypted_key)], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wrong_key = Path(env["AID_WEB_TEST_BAD_CA"]).with_name("untrusted-key.pem")
+    cases = [
+        ("opt-out", {"AID_FILE_TRANSFER_ENABLED": "0", "AID_FILE_TRANSFER_CERT": ""}, None),
+        ("missing-opt-in", {"AID_FILE_TRANSFER_ALLOW_LEGACY_UDP": "0"},
+         "requires explicit AID_FILE_TRANSFER_ALLOW_LEGACY_UDP opt-in"),
+        ("missing-key-setting", {"AID_FILE_TRANSFER_KEY": ""},
+         "set both AID_FILE_TRANSFER_CERT and AID_FILE_TRANSFER_KEY"),
+        ("missing-cert-file", {"AID_FILE_TRANSFER_CERT": str(root / "missing.pem")},
+         "cannot load TLS certificate chain"),
+        ("wrong-key", {"AID_FILE_TRANSFER_KEY": str(wrong_key)}, "TLS private key"),
+        ("encrypted-key", {"AID_FILE_TRANSFER_KEY": str(encrypted_key)}, "cannot load TLS private key"),
+    ]
+    for name, overrides, diagnostic in cases:
+        case_env = dict(env, **overrides)
+        log_path = root / ("fallback-" + name + ".log")
+        with log_path.open("w+") as log:
+            daemon = subprocess.Popen([str(Path(path).resolve()), "-c", str(cfg)],
+                                      stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                      env=case_env)
+            try:
+                deadline = time.monotonic() + 5
+                while "session manager ready" not in log_path.read_text():
+                    assert daemon.poll() is None and time.monotonic() < deadline, name
+                    time.sleep(.05)
+                startup_log = log_path.read_text()
+                assert "temporary TLS transfer enabled" not in startup_log, name
+                if diagnostic:
+                    assert diagnostic in startup_log, (name, startup_log)
+                    assert "TCP/TLS client delivery disabled" in startup_log, name
+                else:
+                    assert "TCP/TLS client delivery disabled" not in startup_log, name
+                require_tcp_closed(encrypted_port)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as plain:
+                    plain.settimeout(5)
+                    plain.connect(("127.0.0.1", udp_port))
+                    for message, expected in [
+                        ("/status", "TCP/TLS file delivery: disabled"),
+                        ("/web page", "Snippet only"),
+                        ("/web open 1", "Fixture document"),
+                    ]:
+                        plain.send(message.encode())
+                        assert expected in plain.recv(65535).decode(), (name, message)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                    client.settimeout(5)
+                    client.connect(("127.0.0.1", encrypted_port))
+                    def command(message, expected):
+                        client.send(crypt("aid_transport_encrypt", message.encode()))
+                        data = crypt("aid_transport_decrypt", client.recv(65535)).decode()
+                        assert expected in data, (name, message, data)
+                        return data
+                    command("/enable test-password", "Privileged mode enabled")
+                    status = command("/webdownload status", "Client TCP/TLS: unavailable for this session")
+                    assert "Server downloads: enabled" in status, name
+                    preview = command("/webdownload " + ROUTES["download-file"], "Confirm:")
+                    token = re.search(r"confirm ([0-9a-f]{32})", preview).group(1)
+                    before = len(PAGES)
+                    command("/webdownload confirm " + token + " client", "client transfer unavailable")
+                    assert len(PAGES) == before, name
+                    require_tcp_closed(encrypted_port)
+                    receipt = command("/webdownload confirm " + token, "Download saved")
+                    assert hashlib.sha256(BINARY).hexdigest() in receipt, name
+                    require_tcp_closed(encrypted_port)
+            finally:
+                daemon.terminate()
+                try:
+                    daemon.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    daemon.kill()
+                    daemon.wait()
+                if sys.exc_info()[0] or daemon.returncode:
+                    log.seek(0)
+                    print(log.read())
+            assert daemon.returncode == 0, name
+    print("Web optional TLS startup: disabled, missing opt-in, missing settings/file, wrong/encrypted key; search and server download fallback: PASS")
+
+
 def run_daemon(path, module, settings, search_port, cert, key):
     with tempfile.TemporaryDirectory(prefix="aid-web-page-daemon-") as directory:
         root = Path(directory)
@@ -704,7 +788,7 @@ encryption=true
                         second_command("/disable", "User mode")
                         receive_tls_offer(encrypted_port, tls_context, revoked, acknowledge=False)
                         require_tcp_closed(encrypted_port)
-                    command("/status", "AID")
+                    command("/status", "TCP/TLS file delivery: enabled")
                     # Reopening the same TCP port must not make a consumed token reusable.
                     new_offer = create_offer(command)
                     receive_tls_offer(encrypted_port, tls_context, new_offer, offer.split()[1], False)
@@ -761,6 +845,7 @@ encryption=true
                     log.seek(0)
                     print(log.read())
             assert daemon.returncode == 0
+        test_transfer_startup_fallback(path, root, cfg, env, udp_port, encrypted_port, crypt)
     print("Web real daemon UDP search/read and plaintext download denial; encrypted UDP privileged Gemini proposal/manual confirmation: PASS")
 
 

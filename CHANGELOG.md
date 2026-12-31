@@ -1,3 +1,16 @@
+## 0.5.1-web-search-dev5 (optional file transfer startup hardening)
+
+- Invalid or missing TCP/TLS settings, missing legacy transport opt-in and
+  worker startup failures leave the transfer service disabled, not the daemon.
+- Log the failed setup stage without exposing private key material; reject
+  encrypted PEM keys without an interactive password prompt.
+- Show actual TCP/TLS availability in /status; existing /webdownload status
+  remains session-specific. Client delivery still requires verified TLS and
+  explicit approval; server-side downloads and ordinary requests remain usable.
+- Regression tests cover disabled and broken configurations, no TCP listener,
+  preserved server-only approval, and clean daemon shutdown.
+- Uniform core header banners and DaemonContext organization retained.
+
 ## 0.5.1-web-search-dev4 (temporary TCP/TLS client transfer)
 
 - Add daemon-owned bounded file transfer workers and per-listener temporary
