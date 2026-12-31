@@ -17,6 +17,8 @@ import tempfile
 import termios
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 CLIENT = str(Path(sys.argv[1]).resolve())
 CRYPTO = ctypes.CDLL(str(Path(sys.argv[2]).resolve()))
@@ -95,12 +97,48 @@ class UDPHandler(socketserver.BaseRequestHandler):
 class UnixHandler(socketserver.StreamRequestHandler):
     def handle(self):
         for frame in self.rfile:
-            reply = self.server.protocol.process(frame.rstrip(b"\n"))
+            request = frame.rstrip(b"\n")
+            reply = self.server.protocol.process(request)
             # Deliberately split a response to exercise stream assembly.
-            self.wfile.write(reply[:3])
-            self.wfile.flush()
-            self.wfile.write(reply[3:] + b"\n")
-            self.wfile.flush()
+            try:
+                self.wfile.write(reply[:3])
+                self.wfile.flush()
+                self.wfile.write(reply[3:] + b"\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                # On /quit, a privileged client sends /disable best-effort
+                # and closes the stream without waiting for its reply.
+                # Any other unexpected disconnect remains a fixture error.
+                if request != b"/disable":
+                    raise
+                return
+
+
+def test_shutdown_reply_race():
+    # Exercise the exact fixture race even where AF_UNIX is unavailable.
+    for error in (BrokenPipeError, ConnectionResetError):
+        for fail_on_second_write in (False, True):
+            for request in (b"/disable", b"/help"):
+                protocol = Protocol()
+                protocol.privileged = True
+                handler = UnixHandler.__new__(UnixHandler)
+                handler.server = SimpleNamespace(protocol=protocol)
+                handler.rfile = [request + b"\n"]
+                handler.wfile = Mock()
+                handler.wfile.write.side_effect = ([None, error()] if fail_on_second_write
+                                                   else error())
+                if request == b"/disable":
+                    handler.handle()
+                    assert not protocol.privileged
+                    assert protocol.requests == [b"/disable"]
+                else:
+                    try:
+                        handler.handle()
+                    except error:
+                        pass
+                    else:
+                        raise AssertionError("Unexpected disconnect was swallowed")
+    print("UNIX fixture shutdown reply race: PASS")
 
 
 @contextlib.contextmanager
@@ -197,6 +235,7 @@ def login(terminal, password, expected):
 
 
 def main():
+    test_shutdown_reply_race()
     with fixture() as server, Terminal(options(server) + ["--no-color"]) as terminal:
         terminal.expect(b"AID> ")
         login(terminal, b"wrong", b"% Enable authentication failed.")
@@ -277,6 +316,11 @@ def main():
                 terminal.expect(b"AID# ")
                 terminal.finish()
                 assert b"/auth password " + PASSWORD in server.protocol.requests
+                deadline = time.monotonic() + 2
+                while server.protocol.privileged and time.monotonic() < deadline:
+                    time.sleep(.02)
+                assert b"/disable" in server.protocol.requests
+                assert not server.protocol.privileged, "UNIX session did not log out"
         unix_tested = True
 
     with fixture() as server, Terminal(options(server) + ["--no-color"]) as terminal:
