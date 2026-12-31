@@ -1,11 +1,12 @@
 // Part of AID the Artificial Intelligence Daemon
-// libaidclient - connected UDP and UNIX client transport
+// libaidclient - connected UDP, UNIX and serial client transport
 // By: Peter Talbott
 // Assisted by: OpenAI
 // 12/2026
 
 #include "aid_client.h"
 #include "crypto.h"
+#include "serial.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -28,16 +29,28 @@
 struct AidClient {
     struct {
         AidClientTransport transport;
-        char *host, *port, *unix_path, *master_key;
+        char *host, *port, *unix_path, *master_key, *serial_device;
+        AidSerialSettings serial;
         int timeout_seconds;
         AidClientCancelled cancelled;
         void *userdata;
     } config;
     struct {
         int socket_fd;
+        struct termios saved_terminal;
         char error[256];
     } runtime;
 };
+
+static int serial_transport(AidClientTransport transport)
+{
+    return transport == AID_CLIENT_SERIAL_PLAIN || transport == AID_CLIENT_SERIAL_AID1;
+}
+
+static int encrypted_transport(AidClientTransport transport)
+{
+    return transport == AID_CLIENT_UDP_AID1 || transport == AID_CLIENT_SERIAL_AID1;
+}
 
 static int fail(AidClient *client, const char *message)
 {
@@ -98,10 +111,57 @@ failure:
     return NULL;
 }
 
+void aid_client_serial_options_init(AidClientSerialOptions *options)
+{
+    if (!options) return;
+    *options = (AidClientSerialOptions){
+        .struct_size = sizeof(*options), .transport = AID_CLIENT_SERIAL_AID1,
+        .baud = 115200, .data_bits = 8, .stop_bits = 1, .parity = 'N',
+        .timeout_seconds = 60
+    };
+}
+
+AidClient *aid_client_create_serial(const AidClientSerialOptions *options)
+{
+    if (!options || options->struct_size < sizeof(*options) ||
+        !serial_transport(options->transport) || !options->device || !*options->device ||
+        options->timeout_seconds < 1 || options->timeout_seconds > 3600 ||
+        (encrypted_transport(options->transport) &&
+         (!options->master_key || !*options->master_key))) return NULL;
+
+    AidSerialSettings settings = {
+        .baud = options->baud, .data_bits = options->data_bits,
+        .stop_bits = options->stop_bits, .parity = options->parity
+    };
+    if (!aid_serial_valid(&settings)) return NULL;
+
+    AidClient *client = calloc(1, sizeof(*client));
+    if (!client) return NULL;
+    client->runtime.socket_fd = -1;
+    client->config.transport = options->transport;
+    client->config.timeout_seconds = options->timeout_seconds;
+    client->config.cancelled = options->cancelled;
+    client->config.userdata = options->userdata;
+    client->config.serial = settings;
+    client->config.serial_device = strdup(options->device);
+    if (encrypted_transport(options->transport))
+        client->config.master_key = strdup(options->master_key);
+    if (!client->config.serial_device ||
+        (encrypted_transport(options->transport) && !client->config.master_key)) {
+        aid_client_destroy(client);
+        return NULL;
+    }
+    return client;
+}
+
 void aid_client_disconnect(AidClient *client)
 {
     if (!client) return;
-    if (client->runtime.socket_fd >= 0) close(client->runtime.socket_fd);
+    if (client->runtime.socket_fd >= 0) {
+        if (serial_transport(client->config.transport))
+            aid_serial_close(client->runtime.socket_fd, &client->runtime.saved_terminal);
+        else close(client->runtime.socket_fd);
+    }
     client->runtime.socket_fd = -1;
 }
 
@@ -115,6 +175,7 @@ void aid_client_destroy(AidClient *client)
     free(client->config.host);
     free(client->config.port);
     free(client->config.unix_path);
+    free(client->config.serial_device);
     free(client);
 }
 
@@ -174,6 +235,12 @@ int aid_client_connect(AidClient *client)
     if (!client) return -1;
     client->runtime.error[0] = '\0';
     if (client->runtime.socket_fd >= 0) return fail(client, "AID connection is already open.");
+    if (serial_transport(client->config.transport)) {
+        client->runtime.socket_fd = aid_serial_open(client->config.serial_device,
+            &client->config.serial, &client->runtime.saved_terminal);
+        return client->runtime.socket_fd >= 0 ? 0 :
+            fail(client, "Unable to open/configure serial device (check permissions, settings or other users).");
+    }
     client->runtime.socket_fd = client->config.transport == AID_CLIENT_UNIX
         ? open_unix(client) : open_udp(client);
     if (client->runtime.socket_fd < 0) {
@@ -209,21 +276,27 @@ int aid_client_send(AidClient *client, const char *request)
     size_t length = strnlen(request, AID_CLIENT_MAX_REQUEST + 1U);
     if (length > AID_CLIENT_MAX_REQUEST) return fail(client, "Request exceeds client limit.");
     if (strpbrk(request, "\r\n")) return fail(client, "Request contains a newline; not sent.");
-    if (client->config.transport != AID_CLIENT_UNIX) {
+    int serial = serial_transport(client->config.transport);
+    if (serial && (length == 0 || length > AID_CLIENT_MAX_SERIAL_REQUEST))
+        return fail(client, "Empty or oversized serial request.");
+    if (!serial && client->config.transport != AID_CLIENT_UNIX) {
         size_t wire_length = client->config.transport == AID_CLIENT_UDP_AID1
             ? 5 + 2 * (32 + (length / 16 + 1) * 16) : length;
         if (wire_length > AID_CLIENT_MAX_UDP_PAYLOAD)
             return fail(client, "Request is too large for one UDP datagram.");
     }
     char *encrypted_request = NULL;
-    if (client->config.transport == AID_CLIENT_UDP_AID1) {
+    if (encrypted_transport(client->config.transport)) {
         encrypted_request = aid_transport_encrypt(request, client->config.master_key);
         if (!encrypted_request) return fail(client, "Could not encrypt request.");
     }
     const char *payload = encrypted_request ? encrypted_request : request;
     length = strlen(payload);
     int result;
-    if (client->config.transport == AID_CLIENT_UNIX) {
+    if (serial) {
+        result = aid_serial_send(client->runtime.socket_fd, payload, length,
+            client->config.timeout_seconds, client->config.cancelled, client->config.userdata);
+    } else if (client->config.transport == AID_CLIENT_UNIX) {
         result = send_stream(client->runtime.socket_fd, payload, length) ||
                  send_stream(client->runtime.socket_fd, "\n", 1) ? -1 : 0;
     } else {
@@ -231,6 +304,10 @@ int aid_client_send(AidClient *client, const char *request)
         result = count < 0 || (size_t)count != length ? -1 : 0;
     }
     free(encrypted_request);
+    if (serial && result == AID_SERIAL_CANCELLED)
+        return fail(client, "AID serial send cancelled.");
+    if (serial && result == AID_SERIAL_TIMEOUT)
+        return fail(client, "Timed out sending AID serial request.");
     return result ? fail(client, "Unable to send AID request.") : 0;
 }
 
@@ -251,8 +328,11 @@ char *aid_client_receive(AidClient *client)
         fail(client, "AID connection is not open.");
         return NULL;
     }
-    int stream = client->config.transport == AID_CLIENT_UNIX;
+    int serial = serial_transport(client->config.transport);
+    int serial_aid1 = client->config.transport == AID_CLIENT_SERIAL_AID1;
+    int stream = serial || client->config.transport == AID_CLIENT_UNIX;
     size_t limit = stream ? AID_CLIENT_MAX_STREAM_RESPONSE : AID_CLIENT_MAX_UDP_PAYLOAD;
+    if (serial_aid1) limit = 5 + 2 * (32 + (limit / 16 + 1) * 16);
     char *response = malloc(limit + 2);
     if (!response) {
         fail(client, "Unable to allocate response buffer.");
@@ -284,14 +364,34 @@ char *aid_client_receive(AidClient *client)
             fail(client, "Unable to wait for AID response.");
             goto failure;
         }
-        ssize_t count = recv(client->runtime.socket_fd, response + length, limit + 1 - length, 0);
+        if (serial && (socket_poll.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            fail(client, "AID serial device disconnected.");
+            goto failure;
+        }
+        ssize_t count = serial
+            ? read(client->runtime.socket_fd, response + length, limit + 1 - length)
+            : recv(client->runtime.socket_fd, response + length, limit + 1 - length, 0);
         if (count <= 0) {
-            if (!count && stream && length) break;
+            if (!count && stream && !serial && length) break;
+            if (serial && count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
             if (count < 0 && errno == EINTR) continue;
             fail(client, "AID connection closed or receive failed.");
             goto failure;
         }
         length += (size_t)count;
+        if (serial_aid1) {
+            /* Ciphertext is hex ASCII with no embedded newline. Unlike a
+             * plaintext multiline reply, a frame must end explicitly. */
+            char *end = memchr(response + length - (size_t)count, '\n', (size_t)count);
+            if (end) {
+                if (end != response + length - 1) {
+                    fail(client, "Unexpected extra data after AID1 serial frame.");
+                    goto failure;
+                }
+                --length;
+                break;
+            }
+        }
         if (length > limit) {
             fail(client, "AID response exceeds client limit.");
             goto failure;
@@ -299,17 +399,26 @@ char *aid_client_receive(AidClient *client)
         if (!stream) break;
         now = milliseconds();
         if (now < 0) goto clock_error;
-        quiet_until = now + 250;
+        if (!serial_aid1) quiet_until = now + 250;
+    }
+    if (serial && !serial_aid1 && (!length || response[length - 1] != '\n')) {
+        fail(client, "Incomplete plaintext serial reply; reset listener before retrying.");
+        goto failure;
     }
     if (memchr(response, '\0', length)) {
         fail(client, "Received an invalid response containing NUL.");
         goto failure;
     }
     response[length] = '\0';
-    if (client->config.transport == AID_CLIENT_UDP_AID1) {
+    if (encrypted_transport(client->config.transport)) {
         char *plain = aid_transport_decrypt(response, client->config.master_key);
         free(response);
         if (!plain) fail(client, "Received response was not a valid AID1 payload.");
+        else if (serial_aid1 && strlen(plain) > AID_CLIENT_MAX_STREAM_RESPONSE) {
+            aid_client_free_response(plain);
+            fail(client, "AID response exceeds client limit.");
+            plain = NULL;
+        }
         return plain;
     }
     return response;

@@ -37,6 +37,11 @@ typedef struct {
     const char *host;
     const char *port;
     const char *unix_path;
+    struct {
+        const char *device;
+        int baud, data_bits, stop_bits;
+        char parity;
+    } serial;
     const char *master_key;
     int timeout_seconds;
     AidClient *client;

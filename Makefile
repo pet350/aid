@@ -314,3 +314,8 @@ test-libaidclient:
 	$(MAKE) -C clients/libaidclient test
 install-libaidclient:
 	$(MAKE) -C clients/libaidclient install
+
+.PHONY: test-serial-client
+test-serial-client: $(TARGET) $(KEYGEN) libaidclient
+	$(MAKE) -C clients/aid-text-client all tests/build/crypto.so
+	$(PYTHON) tests/test_serial_client.py ./$(TARGET) clients/aid-text-client/aid-text-client clients/aid-text-client/tests/build/crypto.so

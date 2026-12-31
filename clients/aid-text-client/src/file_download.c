@@ -64,7 +64,8 @@ static int open_directory(const char *path)
 
 bool aid_client_download_ready(AppContext *app)
 {
-    if (!app->connection.encrypted || app->connection.unix_path || !app->session.privileged) {
+    if (!app->connection.encrypted || app->connection.unix_path ||
+        app->connection.serial.device || !app->session.privileged) {
         aid_color_error(app, "Client downloads require privileged encrypted UDP.");
         return false;
     }

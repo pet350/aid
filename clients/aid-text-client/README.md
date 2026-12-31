@@ -48,6 +48,32 @@ Local UNIX socket (no AID1 encryption, default newline framing):
 
     aid-text-client --socket /run/aid/aid.sock --timeout 60
 
+Serial (requires a matching configured AID listener; device names may differ
+between the two hosts):
+
+```sh
+# supply AID_MASTER_KEY securely in the environment before starting
+./aid-text-client --serial /dev/ttyUSB0 --baud 115200 --encrypt --timeout 120
+# ordinary plaintext chat/testing only
+./aid-text-client --serial /dev/ttyUSB0 --baud 115200 --no-encrypt
+```
+
+Serial defaults to 115200 8N1. Use `--data-bits 7|8`, `--stop-bits 1|2`,
+and `--parity none|even|odd` if needed. Serial options cannot be combined
+with `--socket`, `--host`, or `--port`. Newline framing is required.
+Encrypted serial requires the same AID master key. Existing /enable
+authentication is available only with encryption and explicit
+`--allow-legacy-ldap` on an independently protected link (and the daemon's
+existing authentication settings). LDAP plugin restricted access remains
+unchanged; no serial TCP downloads or extended client memory yet.
+
+The daemon identifies a serial session by its listener rather than by
+client connection. The CLI explicitly logs out any previous session and
+clears its daemon memory on startup, then waits for logout on normal
+privileged exit. After an uncertain exchange or unexpected disconnect,
+reset the daemon listener before reconnecting. See
+[libaidclient serial notes](../libaidclient/README.md#serial-transport-011).
+
 The UNIX socket must be the daemon's trusted local socket; use an SSH
 session to the daemon host for remote administration. The current daemon
 UNIX protocol has no response length prefix: like AID's Python admin
@@ -417,7 +443,7 @@ prompt markers from slash-command replies, not from ordinary AI chat.
 - memory.c / memory.h: bounded context negotiation, retention and recall.
 - memory_file.c / memory_file.h: optional private transcript storage.
 - ../../common/: shared bounded turn storage and versioned context protocol.
-- transport.c / transport.h: connected UDP and UNIX socket exchanges.
+- transport.c / transport.h: connected UDP, UNIX and serial exchanges via libaidclient.
 - auth.c / auth.h: prompt-aware enable flow and reply display.
 - line_editor.c / line_editor.h: terminal editing and protected password entry.
 - crypto.c / crypto.h: existing compatible AID1 format, checked allocations

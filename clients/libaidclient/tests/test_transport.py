@@ -211,7 +211,7 @@ def check_unix():
 
 
 def main():
-    assert version() == b"0.1.0"
+    assert version() == b"0.1.1"
     assert not create(None)
     config = Options()
     init(C.byref(config))

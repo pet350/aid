@@ -47,6 +47,11 @@ void aid_client_memory_init(AppContext *app)
 int aid_client_memory_negotiate(AppContext *app)
 {
     if (!app->memory.enabled || app->memory.negotiated) return 0;
+    if (app->connection.serial.device) {
+        aid_color_error(app, "Extended client memory is not yet supported over serial; using daemon history.");
+        app->memory.enabled = false;
+        return 0;
+    }
     if (!app->connection.unix_path && !app->connection.encrypted) {
         aid_color_error(app, "Extended memory requires encrypted UDP or a local UNIX socket.");
         app->memory.enabled = false;

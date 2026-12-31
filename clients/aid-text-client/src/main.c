@@ -62,10 +62,15 @@ static void print_usage(const char *program_name)
     printf("  -p, --port PORT       AID UDP port (default: %s)\n", DEFAULT_PORT);
     printf("  -k, --key KEY         AID1 transport key (prefer AID_MASTER_KEY)\n");
     printf("  -t, --timeout SEC     Response timeout (default: %d)\n", DEFAULT_TIMEOUT_SECONDS);
-    puts("      --encrypt         Use encrypted AID1 UDP (default)");
-    puts("      --no-encrypt      Plaintext UDP (no password entry)");
+    puts("      --encrypt         Use encrypted AID1 UDP or serial (default)");
+    puts("      --no-encrypt      Plaintext UDP or serial (no password entry)");
     puts("      --socket PATH     Local plaintext UNIX socket, newline framing");
-    puts("      --allow-legacy-ldap  Permit credential entry on independently protected AID1 UDP");
+    puts("      --serial DEVICE   Serial device, newline framing");
+    puts("      --baud N          Serial baud (default: 115200)");
+    puts("      --data-bits 7|8   Serial data bits (default: 8)");
+    puts("      --stop-bits 1|2   Serial stop bits (default: 1)");
+    puts("      --parity none|even|odd  Serial parity (default: none)");
+    puts("      --allow-legacy-ldap  Permit credential entry on independently protected AID1 UDP/serial");
     puts("      --prompt-color COLOR");
     puts("      --input-color COLOR");
     puts("      --output-color COLOR");
@@ -112,7 +117,8 @@ static int parse_options(AppContext *app, int argc, char **argv)
         OPT_ENCRYPT = 1000, OPT_PLAIN, OPT_HELP, OPT_SOCKET, OPT_LEGACY_LDAP,
         OPT_PROMPT_COLOR, OPT_INPUT_COLOR, OPT_OUTPUT_COLOR, OPT_ERROR_COLOR,
         OPT_COLOR_MODE, OPT_NO_COLOR, OPT_LIST_COLORS, OPT_MEMORY, OPT_NO_MEMORY, OPT_MEMORY_TURNS, OPT_MEMORY_BYTES, OPT_CONTEXT_BYTES, OPT_MEMORY_FILE, OPT_MEMORY_SUMMARY,
-        OPT_MEMORY_DIR, OPT_CONVERSATION, OPT_CONVERSATION_NAME, OPT_MEMORY_LIST, OPT_MEMORY_IMPORT, OPT_DOWNLOAD_DIR, OPT_DOWNLOAD_CA
+        OPT_MEMORY_DIR, OPT_CONVERSATION, OPT_CONVERSATION_NAME, OPT_MEMORY_LIST, OPT_MEMORY_IMPORT, OPT_DOWNLOAD_DIR, OPT_DOWNLOAD_CA,
+        OPT_SERIAL, OPT_BAUD, OPT_DATA_BITS, OPT_STOP_BITS, OPT_PARITY
     };
     static const struct option options[] = {
         {"host", required_argument, NULL, 'h'},
@@ -122,6 +128,11 @@ static int parse_options(AppContext *app, int argc, char **argv)
         {"encrypt", no_argument, NULL, OPT_ENCRYPT},
         {"no-encrypt", no_argument, NULL, OPT_PLAIN},
         {"socket", required_argument, NULL, OPT_SOCKET},
+        {"serial", required_argument, NULL, OPT_SERIAL},
+        {"baud", required_argument, NULL, OPT_BAUD},
+        {"data-bits", required_argument, NULL, OPT_DATA_BITS},
+        {"stop-bits", required_argument, NULL, OPT_STOP_BITS},
+        {"parity", required_argument, NULL, OPT_PARITY},
         {"allow-legacy-ldap", no_argument, NULL, OPT_LEGACY_LDAP},
         {"prompt-color", required_argument, NULL, OPT_PROMPT_COLOR},
         {"input-color", required_argument, NULL, OPT_INPUT_COLOR},
@@ -150,14 +161,15 @@ static int parse_options(AppContext *app, int argc, char **argv)
     };
 
     ClientConnection *connection = &app->connection;
-    bool udp_option = false, explicit_encryption = false;
+    bool udp_option = false, key_option = false, explicit_encryption = false;
+    bool serial_option = false;
     int option;
     while ((option = getopt_long(argc, argv, "h:p:k:t:v", options, NULL)) != -1) {
         int color_result = 0;
         switch (option) {
         case 'h': connection->host = optarg; udp_option = true; break;
         case 'p': connection->port = optarg; udp_option = true; break;
-        case 'k': connection->master_key = optarg; udp_option = true; break;
+        case 'k': connection->master_key = optarg; key_option = true; break;
         case 't':
             if (parse_timeout(optarg, &connection->timeout_seconds)) {
                 aid_color_error(app, "Invalid timeout (1-3600 seconds).");
@@ -169,6 +181,43 @@ static int parse_options(AppContext *app, int argc, char **argv)
         case OPT_LIST_COLORS: aid_colors_list(); return 1;
         case OPT_ENCRYPT: connection->encrypted = true; explicit_encryption = true; break;
         case OPT_PLAIN: connection->encrypted = false; explicit_encryption = false; break;
+        case OPT_SERIAL: connection->serial.device = optarg; break;
+        case OPT_BAUD: {
+            size_t baud;
+            if (aid_memory_parse_size(optarg, 1200, 230400, &baud)) {
+                aid_color_error(app, "Invalid serial baud rate.");
+                return -1;
+            }
+            connection->serial.baud = (int)baud;
+            serial_option = true;
+            break;
+        }
+        case OPT_DATA_BITS:
+            if (strcmp(optarg, "7") && strcmp(optarg, "8")) {
+                aid_color_error(app, "Invalid serial data bits.");
+                return -1;
+            }
+            connection->serial.data_bits = optarg[0] - '0';
+            serial_option = true;
+            break;
+        case OPT_STOP_BITS:
+            if (strcmp(optarg, "1") && strcmp(optarg, "2")) {
+                aid_color_error(app, "Invalid serial stop bits.");
+                return -1;
+            }
+            connection->serial.stop_bits = optarg[0] - '0';
+            serial_option = true;
+            break;
+        case OPT_PARITY:
+            if (!strcmp(optarg, "none")) connection->serial.parity = 'N';
+            else if (!strcmp(optarg, "even")) connection->serial.parity = 'E';
+            else if (!strcmp(optarg, "odd")) connection->serial.parity = 'O';
+            else {
+                aid_color_error(app, "Invalid serial parity.");
+                return -1;
+            }
+            serial_option = true;
+            break;
         case OPT_SOCKET: connection->unix_path = optarg; break;
         case OPT_LEGACY_LDAP: connection->allow_legacy_ldap = true; break;
         case OPT_PROMPT_COLOR: case OPT_INPUT_COLOR: case OPT_OUTPUT_COLOR: case OPT_ERROR_COLOR:
@@ -222,12 +271,22 @@ static int parse_options(AppContext *app, int argc, char **argv)
         return -1;
     }
     if (storage->list_only) return 0; // Offline: no server or transport key needed.
+    if ((serial_option && !connection->serial.device) ||
+        (connection->serial.device && (connection->unix_path || udp_option ||
+                                      !*connection->serial.device))) {
+        aid_color_error(app, "Serial options require --serial and cannot be combined with --socket, --host or --port.");
+        return -1;
+    }
+    if (connection->serial.device && (app->memory.enabled || app->downloads.directory || app->downloads.ca_file)) {
+        aid_color_error(app, "Extended client memory and client TCP downloads are not yet supported over serial.");
+        return -1;
+    }
     if (persistent && !connection->unix_path && !connection->encrypted) {
         aid_color_error(app, "Saved conversational memory requires encrypted UDP or a local UNIX socket.");
         return -1;
     }
     if (connection->unix_path) {
-        if (udp_option || explicit_encryption || connection->allow_legacy_ldap ||
+        if (udp_option || key_option || explicit_encryption || connection->allow_legacy_ldap ||
             !*connection->unix_path) {
             aid_color_error(app, "--socket cannot be combined with UDP address, key, encryption or legacy LDAP options.");
             return -1;
@@ -242,7 +301,7 @@ static int parse_options(AppContext *app, int argc, char **argv)
         }
     }
     if (connection->allow_legacy_ldap && !connection->encrypted) {
-        aid_color_error(app, "--allow-legacy-ldap requires encrypted UDP.");
+        aid_color_error(app, "--allow-legacy-ldap requires encrypted UDP or serial.");
         return -1;
     }
     return 0;
@@ -258,11 +317,25 @@ static char *command_text(char *input)
     return command;
 }
 
+static bool serial_reply_matches(const char *reply, const char *expected)
+{
+    if (!reply) return false;
+    size_t length = strlen(reply);
+    if (length && reply[length - 1] == '\n') --length;
+    return length == strlen(expected) && !memcmp(reply, expected, length);
+}
+
 static void banner(AppContext *app)
 {
     printf("AID text client %s\n", AID_TEXT_CLIENT_VERSION);
     if (app->connection.unix_path)
         printf("Socket: %s\nTransport: UNIX stream\n", app->connection.unix_path);
+    else if (app->connection.serial.device)
+        printf("Serial: %s (%d baud, %d%c%d)\nTransport: serial %s\n",
+               app->connection.serial.device, app->connection.serial.baud,
+               app->connection.serial.data_bits, app->connection.serial.parity,
+               app->connection.serial.stop_bits,
+               app->connection.encrypted ? "encrypted (AID1)" : "plaintext");
     else
         printf("Server: %s:%s\nTransport: UDP %s\n",
                app->connection.host, app->connection.port,
@@ -272,7 +345,7 @@ static void banner(AppContext *app)
                app->memory.storage.uuid, app->memory.storage.title);
     puts("Type /help for server and local commands, /colors for colors, /quit to exit.\n");
     if (app->connection.allow_legacy_ldap)
-        aid_color_error(app, "Legacy AID1 authentication enabled: use only on an independently protected trusted network.");
+        aid_color_error(app, "Legacy AID1 authentication enabled: use only on an independently protected trusted link.");
 }
 
 int main(int argc, char **argv)
@@ -281,6 +354,7 @@ int main(int argc, char **argv)
         .connection = {
             .host = DEFAULT_HOST, .port = DEFAULT_PORT,
             .timeout_seconds = DEFAULT_TIMEOUT_SECONDS,
+            .serial = { .baud = 115200, .data_bits = 8, .stop_bits = 1, .parity = 'N' },
             .encrypted = true
         }
     };
@@ -300,6 +374,25 @@ int main(int argc, char **argv)
         return result ? EXIT_FAILURE : EXIT_SUCCESS;
     }
     if (aid_connection_open(&app)) { aid_client_memory_shutdown(&app); return EXIT_FAILURE; }
+    /* The daemon identifies a serial session by listener, not by an OS
+     * connection. Start in user mode with no inherited conversation. */
+    if (app.connection.serial.device) {
+        char *reply = aid_exchange(&app, "/disable");
+        bool reset = serial_reply_matches(reply, "User mode.\nAID>") ||
+                     serial_reply_matches(reply, "Already in user mode.\nAID>");
+        aid_client_free_response(reply);
+        if (reset) {
+            reply = aid_exchange(&app, "/session memory clear");
+            reset = serial_reply_matches(reply, "Session memory cleared.\nAID>");
+            aid_client_free_response(reply);
+        }
+        if (!reset) {
+            aid_color_error(&app, "Serial session reset failed; reset the daemon listener before reconnecting.");
+            aid_connection_close(&app);
+            aid_client_memory_shutdown(&app);
+            return EXIT_FAILURE;
+        }
+    }
     banner(&app);
     if (aid_client_memory_negotiate(&app)) {
         aid_connection_close(&app);
@@ -333,11 +426,13 @@ int main(int argc, char **argv)
         } else if (aid_client_download_requested(command) && !aid_client_download_ready(&app)) {
             // No server approval consumed if the client cannot accept a file.
         } else {
-            // Reject oversized UDP input locally, before an exchange starts.
+            // Reject oversized transport input locally, before an exchange starts.
             size_t length = strlen(command);
             size_t wire_length = app.connection.encrypted
                 ? 5 + 2 * (32 + (length / 16 + 1) * 16) : length;
-            if (!app.connection.unix_path && wire_length > MAX_UDP_PAYLOAD) {
+            if (app.connection.serial.device && length > AID_CLIENT_MAX_SERIAL_REQUEST) {
+                aid_color_error(&app, "Request exceeds the 1 MiB serial limit.");
+            } else if (!app.connection.unix_path && !app.connection.serial.device && wire_length > MAX_UDP_PAYLOAD) {
                 aid_color_error(&app, "Request is too large for one UDP datagram.");
             } else {
                 char *response = aid_client_memory_exchange(&app, command);
@@ -362,12 +457,24 @@ int main(int argc, char **argv)
         free(request);
         if (result) {
             aid_color_error(&app, "Session closed to avoid reusing an uncertain response; reconnect to continue.");
+            if (app.connection.serial.device)
+                aid_color_error(&app, "Reset the daemon serial listener before reconnecting after an uncertain exchange.");
             app.session.privileged = false;
             exit_status = EXIT_FAILURE;
             break;
         }
     }
-    if (app.session.privileged) aid_connection_send(&app, "/disable");
+    if (app.session.privileged) {
+        if (app.connection.serial.device) {
+            char *reply = aid_exchange(&app, "/disable");
+            if (!serial_reply_matches(reply, "User mode.\nAID>") &&
+                !serial_reply_matches(reply, "Already in user mode.\nAID>")) {
+                aid_color_error(&app, "Serial logout not acknowledged; reset the daemon serial listener.");
+                exit_status = EXIT_FAILURE;
+            }
+            aid_client_free_response(reply);
+        } else aid_connection_send(&app, "/disable");
+    }
     if (app.memory.enabled && app.memory.negotiated && app.memory.storage.file_path &&
         exit_status == EXIT_SUCCESS && aid_client_memory_save(&app)) {
         aid_color_error(&app, "Could not save memory file.");

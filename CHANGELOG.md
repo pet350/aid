@@ -1,3 +1,16 @@
+## libaidclient 0.1.1 / text client 0.1.12 (serial transport checkpoint)
+
+- Add plaintext and AID1-encrypted POSIX serial transport, with separate
+  options/init/create API preserving the 0.1.0 binary and source ABI.
+- Support matching baud, data bits, stop bits and parity, newline-framed
+  encrypted replies, bounded writes/reads, cancellation and tty restoration.
+- Text client accepts serial flags and resets listener-scoped privilege and
+  memory at startup; waits for acknowledged logout on normal privileged exit.
+- Existing AID1 credential opt-in still required; restricted LDAP operations,
+  extended client memory and TCP downloads are not expanded to serial yet.
+- Cover the new API with PTY fault cases and the real AID daemon with a
+  virtual null-modem integration test. Daemon/plugin versions unchanged.
+
 ## libaidclient 0.1.0 / text client 0.1.11 (client library development checkpoint)
 
 - Extract the existing connected UDP/AID1 and UNIX transport and crypto into

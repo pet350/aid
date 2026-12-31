@@ -9,7 +9,7 @@ VERSION := $(shell cat VERSION)
 SONAME := libaidclient.so.1
 SHARED := libaidclient.so.$(VERSION)
 STATIC := libaidclient.a
-OBJ := src/client.o src/crypto.o
+OBJ := src/client.o src/crypto.o src/serial.o
 DEP := $(OBJ:.o=.d)
 CFLAGS ?= -O2
 CFLAGS += -Wall -Wextra -Wpedantic -std=c11 -D_POSIX_C_SOURCE=200809L -MMD -MP -fPIC -fvisibility=hidden
@@ -38,6 +38,7 @@ tests/build/crypto.so: src/crypto.c src/crypto.h
 
 test: all tests/build/crypto.so
 	$(PYTHON) tests/test_transport.py ./libaidclient.so tests/build/crypto.so
+	$(PYTHON) tests/test_serial.py ./libaidclient.so tests/build/crypto.so
 
 install: all
 	install -Dm644 include/aid_client.h $(DESTDIR)$(PREFIX)/include/aid_client.h

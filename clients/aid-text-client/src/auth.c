@@ -70,11 +70,11 @@ static bool credentials_allowed(AppContext *app)
     }
     if (app->connection.unix_path) return true;
     if (!app->connection.encrypted) {
-        aid_color_error(app, "Refusing to send credentials over plaintext UDP. Use --socket or a protected connection.");
+        aid_color_error(app, "Refusing to send credentials over plaintext transport. Use --socket or a protected connection.");
         return false;
     }
     if (!app->connection.allow_legacy_ldap) {
-        aid_color_error(app, "AID1 lacks integrity/replay protection. Use --socket, or explicitly allow legacy authentication on an independently protected network with --allow-legacy-ldap.");
+        aid_color_error(app, "AID1 lacks integrity/replay protection. Use --socket, or explicitly allow legacy authentication on an independently protected link with --allow-legacy-ldap.");
         return false;
     }
     return true;
@@ -97,6 +97,7 @@ static void show_authentication_reply(AppContext *app, const char *response)
 
 int aid_enable(AppContext *app)
 {
+    if (app->connection.serial.device && !credentials_allowed(app)) return 0;
     char *response = aid_exchange(app, "/enable");
     if (!response) return -1;
 

@@ -25,7 +25,21 @@ int aid_connection_open(AppContext *app)
     options.master_key = app->connection.master_key;
     options.timeout_seconds = app->connection.timeout_seconds;
     options.cancelled = cancelled;
-    app->connection.client = aid_client_create(&options);
+    if (app->connection.serial.device) {
+        AidClientSerialOptions serial;
+        aid_client_serial_options_init(&serial);
+        serial.transport = app->connection.encrypted ?
+            AID_CLIENT_SERIAL_AID1 : AID_CLIENT_SERIAL_PLAIN;
+        serial.device = app->connection.serial.device;
+        serial.baud = app->connection.serial.baud;
+        serial.data_bits = app->connection.serial.data_bits;
+        serial.stop_bits = app->connection.serial.stop_bits;
+        serial.parity = app->connection.serial.parity;
+        serial.master_key = options.master_key;
+        serial.timeout_seconds = options.timeout_seconds;
+        serial.cancelled = cancelled;
+        app->connection.client = aid_client_create_serial(&serial);
+    } else app->connection.client = aid_client_create(&options);
     if (!app->connection.client) {
         aid_color_error(app, "Invalid AID connection options or insufficient memory.");
         return -1;
