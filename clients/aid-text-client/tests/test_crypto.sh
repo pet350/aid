@@ -28,6 +28,6 @@ int main(void)
 }
 TESTEOF
 
-${CC:-cc} -O2 -Wall -Wextra -Wpedantic -std=c11 -D_GNU_SOURCE -Isrc "$test_dir/crypto-test.c" src/crypto.c $(pkg-config --cflags --libs openssl) -o "$test_dir/crypto-test"
+${CC:-cc} -O2 -Wall -Wextra -Wpedantic -std=c11 -D_GNU_SOURCE -I../libaidclient/src "$test_dir/crypto-test.c" ../libaidclient/src/crypto.c $(pkg-config --cflags --libs openssl) -o "$test_dir/crypto-test"
 "$test_dir/crypto-test"
 rm -f "$test_dir/crypto-test" "$test_dir/crypto-test.c"

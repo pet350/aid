@@ -280,7 +280,7 @@ int main(int argc, char **argv)
     AppContext app = {
         .connection = {
             .host = DEFAULT_HOST, .port = DEFAULT_PORT,
-            .timeout_seconds = DEFAULT_TIMEOUT_SECONDS, .socket_fd = -1,
+            .timeout_seconds = DEFAULT_TIMEOUT_SECONDS,
             .encrypted = true
         }
     };

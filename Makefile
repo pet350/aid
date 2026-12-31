@@ -305,3 +305,12 @@ test-session-lifecycle: $(TARGET) $(KEYGEN) test-session-reap
 	$(PYTHON) tests/test_session_lifecycle.py ./$(TARGET)
 
 test: test-memory
+
+# Optional native client SDK (never a daemon dependency).
+.PHONY: libaidclient test-libaidclient install-libaidclient
+libaidclient:
+	$(MAKE) -C clients/libaidclient all
+test-libaidclient:
+	$(MAKE) -C clients/libaidclient test
+install-libaidclient:
+	$(MAKE) -C clients/libaidclient install

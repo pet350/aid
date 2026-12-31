@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <signal.h>
+#include "aid_client.h"
 #include "../../../common/conversation.h"
 
 #ifndef AID_TEXT_CLIENT_VERSION
@@ -14,9 +15,8 @@
 #define DEFAULT_HOST "127.0.0.1"
 #define DEFAULT_PORT "5555"
 #define DEFAULT_TIMEOUT_SECONDS 60
-#define MAX_UDP_PAYLOAD 65507U
+#define MAX_UDP_PAYLOAD AID_CLIENT_MAX_UDP_PAYLOAD
 #define MAX_INPUT_SIZE (16U * 1024U * 1024U)
-#define MAX_STREAM_RESPONSE (1024U * 1024U)
 #define HISTORY_LIMIT 100U
 #define LDAP_USERNAME_MAX 256U
 #define LDAP_PASSWORD_MAX 1024U
@@ -39,7 +39,7 @@ typedef struct {
     const char *unix_path;
     const char *master_key;
     int timeout_seconds;
-    int socket_fd;
+    AidClient *client;
     bool encrypted;
     bool allow_legacy_ldap;
 } ClientConnection;

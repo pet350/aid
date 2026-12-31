@@ -1,3 +1,15 @@
+## libaidclient 0.1.0 / text client 0.1.11 (client library development checkpoint)
+
+- Extract the existing connected UDP/AID1 and UNIX transport and crypto into
+  a toolkit-independent C library with opaque per-connection handles,
+  caller-owned replies, bounded requests and cancellation-aware receive.
+- Produce a static archive and a versioned shared library. The text client
+  links statically by default; no runtime shared-library installation required.
+- Preserve the terminal's authentication, extended memory, conversation files
+  and verified TCP/TLS download flow. Daemon and plugin versions unchanged.
+- Add public API tests for independent concurrent connections, wire compatibility,
+  payload limits, malformed replies, timeout, cancellation and UNIX framing.
+
 ## 0.5.1-web-search-dev5 (optional file transfer startup hardening)
 
 - Invalid or missing TCP/TLS settings, missing legacy transport opt-in and

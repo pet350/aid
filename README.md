@@ -33,6 +33,10 @@ as encrypted UDP. Dev5 leaves the daemon running if the optional TCP/TLS
 configuration fails; /status reports actual file delivery availability.
 A verified business directory provider remains planned.
 See its README for configuration, private service setup and limits.
+
+Client library development: [libaidclient 0.1.0](clients/libaidclient/README.md)
+extracts native transport from text client 0.1.11. The daemon is unchanged.
+Use `make libaidclient` and `make test-libaidclient` from the repository root.
 The optional [LDAP administration module](plugins/ldap/README.md) adds
 privileged directory search, record viewing, tree, RootDSE and schema discovery.
 Local UNIX is supported by default; ALLOW_ENCRYPTED_UDP=Yes in the private

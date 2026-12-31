@@ -1,9 +1,8 @@
-// Part of aid the Artificial intelligence Daemon
-// cxrypto.c
-// header file for encrypting / decrypting data
+// Part of AID the Artificial Intelligence Daemon
+// libaidclient - Internal AID1 protocol declarations
 // By: Peter Talbott
 // Assisted by: OpenAI
-// 10/2026
+// 10/2026, 12/2026
 
 #ifndef AID_CRYPTO_H
 #define AID_CRYPTO_H

@@ -32,3 +32,7 @@ aid.conf.*
 
 # Optional private client transcripts
 *.memory
+
+# Shared client library versioned products
+/clients/libaidclient/libaidclient.so.*
+/clients/libaidclient/tests/build/

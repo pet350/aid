@@ -1,4 +1,4 @@
-# AID Text Client 0.1.10
+# AID Text Client 0.1.11
 
 Small native C client for AID, by Peter Talbott (assisted by OpenAI).
 This release builds on the supplied 0.1.2 client with selectable terminal
@@ -11,6 +11,9 @@ Requires a C11 compiler, make, pkg-config and the OpenSSL development
 headers/library. GTK, GLib, VTE and LDAP client libraries are not required:
 AID itself performs LDAP authentication. Build from the full AID repository;
 the client shares portable C code with the daemon in `../../common/`.
+Version 0.1.11 automatically builds and statically links the native
+[libaidclient](../libaidclient/README.md) transport library. Existing
+command line options, memory, authentication and file delivery remain the same.
 On openSUSE, install gcc, make,
 pkg-config and libopenssl-devel if needed.
 

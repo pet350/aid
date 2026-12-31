@@ -1,9 +1,8 @@
-// Part of aid the Artificial intelligence Daemon
-// cxrypto.c
-// functions encrypting / decrypting data
+// Part of AID the Artificial Intelligence Daemon
+// libaidclient - AID1 protocol encryption and decryption
 // By: Peter Talbott
 // Assisted by: OpenAI
-// 10/2026
+// 10/2026, 12/2026
 
 #include <openssl/evp.h>
 #include <openssl/crypto.h>

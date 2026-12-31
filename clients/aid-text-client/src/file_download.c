@@ -91,7 +91,7 @@ static int connect_to_udp_peer(AppContext *app, AidFileStream *stream)
 {
     struct sockaddr_storage peer;
     socklen_t length = sizeof(peer);
-    if (getpeername(app->connection.socket_fd, (struct sockaddr *)&peer, &length) ||
+    if (getpeername(aid_client_socket_fd(app->connection.client), (struct sockaddr *)&peer, &length) ||
         peer.ss_family != AF_INET) return -1;
     int descriptor = socket(peer.ss_family, SOCK_STREAM, 0);
     if (descriptor < 0) return -1;
